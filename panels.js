@@ -352,7 +352,7 @@
   }
   function header() {
     const here = [M.S.claude == 'on' && '클로드', M.S.gemini == 'on' && '제미나이', M.S.gpt == 'on' && '챗GPT', M.S.notion == 'on' && '피클', M.S.gemini == 'on' && '버드'].filter(Boolean); $('state').replaceChildren(el('b', { textContent: M.S.claude == 'wait' ? '출근하는 중' : here.length ? here.join(', ') + ' 참석 중' : '모두 자리 비움' }));
-    const s = store.S; $('note').textContent = s.saving == 'failed' ? '아직 저장하지 못한 내용이 있어요. 이 화면을 닫지 말고 다시 시도해 주세요.' : { loading: '저장해 둔 내용을 불러오는 중이에요…', slow: '저장한 내용을 아직 불러오지 못했어요. 인터넷 연결을 확인해 주세요.', off: '저장 공간을 열 수 없어요. claude.ai 에 로그인해서 이 페이지를 다시 열어 주세요.', ready: '하트가 뜬 물건을 누르면 기능 창이, 회의실의 비서를 누르면 그 비서의 앱이나 사이트가 열려요. 2층, 1층 표지를 누르면 그 층만 크게 보여요. 적은 내용은 저절로 저장돼요.' }[s.status];
+    const s = store.S; $('note').textContent = s.saving == 'failed' ? '아직 저장하지 못한 내용이 있어요. 이 화면을 닫지 말고 다시 시도해 주세요.' : { loading: '저장해 둔 내용을 불러오는 중이에요…', slow: '저장한 내용을 아직 불러오지 못했어요. 인터넷 연결을 확인해 주세요.', off: '이 브라우저의 저장소를 열 수 없어요. 시크릿 창이 아닌지 확인해 주세요.', ready: '하트가 뜬 물건을 누르면 기능 창이, 회의실의 비서를 누르면 그 비서의 앱이나 사이트가 열려요. 2층, 1층 표지를 누르면 그 층만 크게 보여요. 적은 내용은 저절로 저장돼요.' }[s.status];
   }
   store.on(name => { if (name == 'status' || name == 'saving') { header(); if (name == 'saving' && store.S.saving == 'failed') say('저장하지 못했어요.', '다시 시도', store.retry); } if (S.memo != null && name == 'home' && store.can('home') && document.activeElement?.id != 'memo') saveMemo(); if (sheet.open && (name == 'status' || live?.deps.includes(name))) live.draw(); });
   const badge = () => { const n = J.waiting(), b = $('go-work'); if (!b) return; let e = b.querySelector('.badge'); if (!n) return e?.remove(); if (!e) b.append(e = el('span', { className: 'badge' })); e.textContent = n; e.ariaLabel = `확인할 보고 ${n}개`; };
