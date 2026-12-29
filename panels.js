@@ -14,7 +14,7 @@
 
   // ---- lists : rows stay in place, only what changed is redrawn
   const sync = (box, rows, make) => { const old = new Map([...box.children].map(e => [e.key, e])); rows.forEach((r, i) => { let e = old.get(r.id); if (!e) { e = make(r); e.key = r.id; } else old.delete(r.id); e.fill(r); if (box.children[i] != e) box.insertBefore(e, box.children[i] ?? null); }); for (const e of old.values()) e.remove(); };
-  const waitText = name => store.can(name) ? '' : store.S.status == '이 브라우저의 저장소를 열 수 없어요. 시크릿 창이 아닌지 확인해 주세요.' : store.S.status == 'slow' ? '아직 불러오지 못했어요. 인터넷 연결을 확인해 주세요.' : '불러오는 중이에요…';
+  const waitText = name => store.can(name) ? '' : store.S.status == 'off' ? '이 브라우저의 저장소를 열 수 없어요. 시크릿 창이 아닌지 확인해 주세요.' : store.S.status == 'slow' ? '아직 불러오지 못했어요. 인터넷 연결을 확인해 주세요.' : '불러오는 중이에요…';
   const lock = (name, form) => { for (const e of form.elements) e.disabled = !store.can(name); };
   const cross = (label, act) => { const x = btn('×', act, 'x'); x.ariaLabel = label; return x; };
   const list = (name, hint, empty, after) => box => {
