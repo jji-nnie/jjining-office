@@ -19,7 +19,7 @@ window.shield = (() => {
   const loose = (w, gap) => new RegExp([...w.replace(/\s+/g, '')].map(c => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join(gap), 'gi');
   function rules() {
     const { people, words } = get(), list = words.split(/[,\n]/).map(w => w.trim()).filter(w => w.replace(/\s/g, '').length > 1), out = [...FIXED];
-    for (const p of people) { const n = (p?.name ?? '').trim(), t = (p?.tel ?? '').replace(/\D/g, ''); if (n.replace(/\s/g, '').length > 1) out.push(['이름', loose(n, '\\s*')]); if (t.length > 5) out.push(['전화번호', loose(t, '[-.\\s]*')]); }
+    for (const p of (Array.isArray(people) ? people : [])) { const n = String(p?.name ?? '').trim(), t = String(p?.tel ?? '').replace(/\D/g, ''); if (n.replace(/\s/g, '').length > 1) out.push(['이름', loose(n, '\\s*')]); if (t.length > 5) out.push(['전화번호', loose(t, '[-.\\s]*')]); }
     for (const w of list.sort((a, b) => b.length - a.length)) out.push(['내부 키워드', loose(w, '\\s*')]); return out;
   }
   function maskValue(kind, raw) {

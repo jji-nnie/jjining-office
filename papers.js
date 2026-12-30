@@ -107,7 +107,7 @@ window.papers = (() => {
   let kit = null; const loadPdf = fonts => Promise.all([...fonts.map(font), kit ??= new Promise((ok, no) => document.head.append(el('script', { src: './pdf.js', onload: ok, onerror: () => { kit = null; no(new Error('pdf')); } })))]);
   // 지닝's own report form is kept in 지닝's own part of the database (home/report), not in these files, because anyone with the link can read the files
   // the names and numbers come from this browser (shield.js) at the moment the file is made. What is left empty stays as it is in the form
-  const filled = T => { if (!T?.rows) return T; const who = window.shield.get().people; return { ...T, blank: T.rows, rows: T.rows.map(([a, b, c], i) => [a, who[i]?.name?.trim() || b, who[i]?.tel?.trim() || c]) }; };
+  const filled = T => { if (!T?.rows) return T; const who = Array.isArray(window.shield?.get?.()?.people) ? window.shield.get().people : []; return { ...T, blank: T.rows, rows: T.rows.map(([a, b, c], i) => [a, String(who[i]?.name ?? '').trim() || b, String(who[i]?.tel ?? '').trim() || c]) }; };
   function named(top, T) { let from = 0; T.blank?.forEach((r, i) => [1, 2].forEach(k => { const old = `<hp:t>${esc(r[k])}</hp:t>`, at = top.indexOf(old, from); if (at < 0) return; const now = `<hp:t>${esc(T.rows[i][k])}</hp:t>`; top = top.slice(0, at) + now + top.slice(at + old.length); from = at + now.length; })); return top; }
   const mine = form => form == '업무보고' && window.store.can('home') && filled(window.store.get('home', 'report')) || null, today = () => { const d = new Date(); return `${d.getFullYear()}. ${d.getMonth() + 1}. ${d.getDate()}.(${'일월화수목금토'[d.getDay()]})`; };
   async function pdf(text, name = '', form) {
