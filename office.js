@@ -3,7 +3,7 @@
   const W = 376, H = 356, LADDER = { x: 104, top: 142, bottom: 246 };
   const FLOORS = { 2: { lane: 147, from: 58, to: 318, y0: 14, y1: 172 }, 1: { lane: 307, from: 58, to: 318, y0: 176, y1: 334 } };
   const FRIENDS = [['claude', '클로드', '#ff8a4c'], ['gemini', '제미나이', '#4c9bff'], ['gpt', '챗GPT', '#25b48c'], ['bird', '버드', '#ffbb2e'], ['pickle', '피클', '#6fb52e']];
-  const FILES = ['room', 'tig', 'red', 'table', 'ladder', 'jjining', 'jjining-step1', 'jjining-step2', 'jjining-climb1', 'jjining-climb2', ...FRIENDS.map(f => f[0])];
+  const FILES = ['room', 'decor', 'tig', 'red', 'table', 'ladder', 'jjining', 'jjining-step1', 'jjining-step2', 'jjining-climb1', 'jjining-climb2', ...FRIENDS.map(f => f[0])];
   const map = document.getElementById('map'), stage = document.getElementById('stage'), canvas = document.getElementById('c'), still = matchMedia('(prefers-reduced-motion:reduce)').matches;
   const art = document.createElement('canvas'); art.width = W * 2; art.height = H * 2; const g = art.getContext('2d'), img = {};
   // things that open a panel : art-pixel box, floor, where the heart floats
@@ -82,130 +82,10 @@
     const write = (parts, y, c) => { let x = 238 + Math.floor((35 - parts.reduce((n, p) => n + p[0].length + 1, -1)) / 2); g.fillStyle = c; for (const p of parts) { p.forEach((row, j) => [...row].forEach((v, i) => { if (v == '#') g.fillRect(x + i, y + j, 1, 1); })); x += p[0].length + 1; } };
     write([GLYPH.개막.split(' ')], 38, '#5c1c42'); write([...text].map(c => GLYPH[c].split(' ')), 49, '#d6203f');
   }
-  // lovely facade decor : pixel heart garlands on roof & floor divider, mini animals perched on roof, right-edge ribbons, and garden flowers (all clear of labels & boards)
-  function decor(t) {
-    const px = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(x, y, w, h); };
-    const sprite = (x0, y0, rows, pal) => rows.forEach((r, j) => { for (let i = 0; i < r.length; i++) { const c = pal[r[i]]; if (c) { g.fillStyle = c; g.fillRect(x0 + i, y0 + j, 1, 1); } } });
-    const miniHeart = (x, y, c, hi = '#fff') => {
-      px(x, y, 2, 1, c); px(x + 3, y, 2, 1, c);
-      px(x, y + 1, 5, 1, c); px(x + 1, y + 2, 3, 1, c); px(x + 2, y + 3, 1, 1, c);
-      px(x + 1, y + 1, 1, 1, hi);
-    };
-    const miniBow = (x, y) => sprite(x, y, [
-      '.oo...oo.',
-      'opPo.oPpo',
-      'oPpoooPpo',
-      '.ooPpooo.',
-      '..op.po..'
-    ], { o: '#5c1c42', p: '#ff4f7d', P: '#ffc2d8' });
-
-    // 1. Top roof pixel heart garland (x=54..344, y=14..19 — strictly inside roof beam, clear of 2층 & 스포츠 경기 일정)
-    const HCOL = [['#ff4f7d', '#ffd0dc'], ['#fff7fa', '#ffffff'], ['#ffe28a', '#fff9d6'], ['#a8dcff', '#e4f5ff'], ['#b6f0d8', '#e8fff5']];
-    for (let seg = 0; seg < 6; seg++) {
-      const sx = 56 + seg * 48;
-      // gentle curved pixel swag string inside y=14..17
-      for (let i = 0; i < 48; i += 2) {
-        const dy = Math.round(Math.sin(i / 48 * Math.PI) * 2);
-        px(sx + i, 14 + dy, 2, 1, '#b54678');
-      }
-      // pearl beads + center heart in each swag
-      px(sx + 10, 16, 2, 2, '#fff5fa');
-      px(sx + 36, 16, 2, 2, '#fff5fa');
-      const [c, hi] = HCOL[seg % HCOL.length];
-      px(sx + 20, 15, 7, 4, '#5c1c42');
-      px(sx + 21, 19, 5, 1, '#5c1c42');
-      miniHeart(sx + 21, 15, c, hi);
-    }
-
-    // 2. Floor divider pixel heart garland (x=56..344, y=177..182 — strictly inside 1층 top pink beam, clear of 1층/자기개발/취미생활/19:03)
-    for (let seg = 0; seg < 6; seg++) {
-      const sx = 56 + seg * 48;
-      for (let i = 0; i < 48; i += 2) {
-        const dy = Math.round(Math.sin(i / 48 * Math.PI) * 1.6);
-        px(sx + i, 177 + dy, 2, 1, '#b54678');
-      }
-      px(sx + 11, 179, 2, 1, '#fff5fa');
-      px(sx + 35, 179, 2, 1, '#fff5fa');
-      const [c, hi] = HCOL[(seg + 2) % HCOL.length];
-      px(sx + 20, 178, 7, 4, '#5c1c42');
-      px(sx + 21, 182, 5, 1, '#5c1c42');
-      miniHeart(sx + 21, 178, c, hi);
-    }
-
-    // 3. Right-edge cute ribbon badges balancing 2층 & 1층 buttons on the left
-    miniBow(352, 14);
-    miniBow(352, 177);
-
-    // 4. Mini pixel animals perched on the 2층 roof (y=1..13, in the open sky above roof!)
-    const bob = i => still ? 0 : (Math.sin(t * 2.2 + i * 1.7) > .75 ? 1 : 0);
-    // Mini Teddy Bear (x=76)
-    sprite(74, 2 - bob(0), [
-      '.oo.....oo.',
-      'oBbo...obBo',
-      'oBboooooBbo',
-      '.oBBBBBBBo.',
-      'oBBbBBBbBBo',
-      'oBkBcccBkBo',
-      'oBpBckcBpBo',
-      '.oBBcccBBo.',
-      '.oBBBBBBBo.',
-      'oBBbBBBbBBo',
-      '.oo.ooo.oo.'
-    ], { o: '#5c1c42', B: '#d69058', b: '#f2be8c', c: '#fff0dc', k: '#4a1c36', p: '#ff8fb8' });
-    // Mini White Bunny (x=162)
-    sprite(160, 1 - bob(1), [
-      '..oo...oo..',
-      '.oWpo.opWo.',
-      '.oWpo.opWo.',
-      '.oWpo.opWo.',
-      '..oWWWWWoo.',
-      '.oWWWWWWWWo',
-      '.oWkWWWWkWo',
-      '.oWpWppWpWo',
-      '..oWWWWWWo.',
-      '.oWWsWWsWWo',
-      '..ooWWWWoo.',
-      '...oo..oo..'
-    ], { o: '#5c1c42', W: '#ffffff', p: '#ff9ec0', k: '#4a1c36', s: '#f0dbe6' });
-    // Mini Hamster (x=248)
-    sprite(246, 3 - bob(2), [
-      '.oo.....oo.',
-      'oHhooooohHo',
-      'oHHHHHHHHHo',
-      'oHkHHHHHkHo',
-      'oHpHwwwHpHo',
-      'oHHwwwwwHHo',
-      'oHwwwwwwwHo',
-      '.oHwssswwHo',
-      '.oHwwwwwwHo',
-      '..oo...oo..'
-    ], { o: '#5c1c42', H: '#f7be72', h: '#ffe0a8', w: '#fff8ea', k: '#4a1c36', p: '#ff8fb8', s: '#d99a5b' });
-    // Mini Bluebird (x=322)
-    sprite(322, 4 - bob(3), [
-      '....ooo....',
-      '..ooSSSoo..',
-      '.oSSsSSSSo.',
-      'oSSkSSSSSyo',
-      'oSSpSSSSyyo',
-      '.oSSwwwSSo.',
-      '.ooSwSSSoo.',
-      '...oSoSo...',
-      '..oo...oo..'
-    ], { o: '#5c1c42', S: '#74c8ff', s: '#c2e8ff', w: '#ffffff', k: '#4a1c36', p: '#ff9ec0', y: '#ffbb2e' });
-
-    // 5. Bottom garden flowers & tiny hearts (y=338..348, well below 업무 & AI 회의실)
-    const flower = (x, y, c) => {
-      px(x + 1, y, 2, 1, c); px(x, y + 1, 4, 2, c); px(x + 1, y + 3, 2, 1, c);
-      px(x + 1, y + 1, 2, 2, '#ffe28a');
-      px(x + 1, y + 4, 2, 2, '#4aa858');
-    };
-    flower(20, 340, '#fff'); flower(34, 343, '#ff9ec0'); flower(146, 341, '#fff');
-    flower(164, 343, '#ffd0e2'); flower(328, 342, '#fff'); flower(344, 340, '#ff9ec0');
-  }
   function draw(t) {
-    sky(); g.setTransform(2, 0, 0, 2, 0, 0); g.imageSmoothingEnabled = false; g.drawImage(img.room, 0, 0); for (const [k, x, y] of [['tig', 222, 90], ['red', 294, 92]]) g.drawImage(img[k], x, y, img[k].width / 2, img[k].height / 2); clocks(); opening(); decor(t);
+    sky(); g.setTransform(2, 0, 0, 2, 0, 0); g.imageSmoothingEnabled = false; g.drawImage(img.room, 0, 0, W, H); for (const [k, x, y] of [['tig', 222, 90], ['red', 294, 92]]) g.drawImage(img[k], x, y, img[k].width / 2, img[k].height / 2); clocks(); opening();
     FRIENDS.forEach(([k], i) => { const hop = still ? 0 : (i == 0 || i == 4) ? Math.round(Math.abs(Math.sin(t * 3 + i)) * 2) : Math.round((Math.sin(t * 1.7 + i) + 1) / 2); g.drawImage(img[k], 146 + i * 36, 224 - hop); });
-    g.drawImage(img.table, 0, 0);
+    g.drawImage(img.table, 0, 0, W, H);
     const x = Math.round(girl.x), y = Math.round(girl.y), climb = girl.pose == 'climb', ladder = () => g.drawImage(img.ladder, LADDER.x - 16, LADDER.top);
     const f = Math.floor(step) % 2 + 1;
     if (girl.floor == 1 || climb) ladder();
@@ -215,6 +95,7 @@
       g.drawImage(girl.pose == 'walk' ? img['jjining-step' + f] : img.jjining, x - 37, y - 72 - (girl.pose == 'walk' && f == 1 ? 1 : 0));
     }
     if (girl.floor == 2 && !climb) ladder();
+    g.drawImage(img.decor, 0, 0, W, H);
     for (const [k, , , , , , hx, hy] of THINGS) { if (!hx) continue; const h = hy + (still ? 0 : Math.round(Math.sin(t * 3 + hx) * 1.2)); g.fillStyle = '#5c1c42'; g.fillRect(hx - 4, h, 9, 4); g.fillRect(hx - 3, h - 1, 3, 7); g.fillRect(hx + 1, h - 1, 3, 7); g.fillRect(hx - 2, h + 4, 5, 3); g.fillRect(hx - 1, h + 6, 3, 2); g.fillStyle = '#ff4f7d'; g.fillRect(hx - 3, h + 1, 7, 2); g.fillRect(hx - 2, h, 2, 4); g.fillRect(hx + 1, h, 2, 4); g.fillRect(hx - 2, h + 3, 5, 1); g.fillRect(hx - 1, h + 4, 3, 1); g.fillRect(hx, h + 5, 1, 1); g.fillStyle = '#ffd0dc'; g.fillRect(hx - 2, h + 1, 1, 1); }
     if (easing && performance.now() > easing) { easing = 0; stage.classList.remove('ease'); }
     if (view.floor && !drag && !easing) {
