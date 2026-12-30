@@ -138,199 +138,172 @@
   }
   const fresh = { cat: '업무', repeat: '', day: 0, month: 0 };
 
-  // ---- 초과근무·유연근무 (1층 업무 > 할 일 상단) : 하루 다건 기록, 월 목표/57시간 한도, 근무표 사진 마스킹/AI 인식(sheet-photo.js), 텍스트 일괄 반영
+  // ---- 초과근무 : 1층 업무 > 할 일 상단(남은 연가 아래). 클로드 overBox 디자인·입력 UX + main 정확한 계산·하루 다건·근무표 사진 연동
   function overtimeBox() {
     const OT = window.overtimeTracker;
     if (!OT) return Object.assign(el('div'), { draw() {} });
-    const box = el('section', { className: 'ot' });
-    const head = el('div', { className: 'ot-head' }), barWrap = el('div', { className: 'ot-bar' }), body = el('div', { hidden: !S.otOpen });
-    const toggleBtn = btn(S.otOpen ? '접기' : '기록 · 설정', () => { S.otOpen = !S.otOpen; body.hidden = !S.otOpen; toggleBtn.textContent = S.otOpen ? '접기' : '기록 · 설정'; });
-    const prevM = btn('◀', () => shiftMonth(-1)), nextM = btn('▶', () => shiftMonth(1)), ymTitle = el('b'), summaryTxt = el('span');
-    head.append(el('div', { className: 'row', style: 'margin:0;align-items:center' }, prevM, ymTitle, nextM), summaryTxt, toggleBtn);
-
-    let ym = S.otMonth || date().slice(0, 7), editTarget = null, parsed = [], photoMins = {}, imgUrl = '';
-    const shiftMonth = delta => {
-      const [y, m] = ym.split('-').map(Number), d = new Date(y, m - 1 + delta, 1);
-      ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; S.otMonth = ym; draw();
-    };
+    let ym = S.otMonth || date().slice(0, 7), made = false, editTarget = null;
+    const cells = el('div', { className: 'cells' }), pen = el('div', { className: 'ot', hidden: true }), box = el('section', { className: 'year slim' }, cells, pen);
+    const head = el('div', { className: 'mon' }), told = el('p', { className: 'small', role: 'status' }), ul = el('ul'), fields = el('div'), more = el('div'), flex = el('div');
+    const v = { day: date(), type: '', start: '', end: '', breakMin: 0, note: '' };
+    const TYPE_KO = { weekday: '평일', weekend: '토요일', holiday: '공휴일' };
     const fmtClock = t => OT.formatClock ? OT.formatClock(t) : t;
+    const toPickerTime = t => { const n = OT.mins(t); return n != null && n >= 1440 ? `${String(Math.floor(n / 60) - 24).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}` : (t || ''); };
+    const fit = () => { const off = (v.type || OT.typeOf(v.day)) != '평일'; v.start = off ? '09:00' : (OT.get().flex.end || '18:00'); v.end = ''; v.breakMin = 0; };
+    const bad = el('p', { className: 'small', role: 'alert' });
 
-    // 1) 유연근무·목표 설정
-    const goalIn = el('input', { type: 'number', min: 1, max: 300, step: 0.5, ariaLabel: '월 목표 시간' });
-    const flexStart = el('input', { type: 'time', ariaLabel: '유연 출근' });
-    const flexEnd = el('input', { type: 'time', ariaLabel: '유연 퇴근' });
-    const flexBrk = el('input', { type: 'number', min: 0, max: 240, step: 5, ariaLabel: '유연 휴게 분' });
-    const flexForm = el('form', { className: 'ot-sec' },
-      el('div', { className: 'ot-two' },
-        el('label', {}, '월 목표(시간)', goalIn),
-        el('label', {}, '유연 출근', flexStart),
-        el('label', {}, '유연 퇴근', flexEnd),
-        el('label', {}, '휴게(분)', flexBrk)),
-      el('button', { className: 'btn', textContent: '설정 저장' }),
-      small('앞으로 적는 평일 기록에 이 근무시간이 함께 저장돼요. 과거 기록은 바뀌지 않아요.'));
-    flexForm.onsubmit = e => {
-      e.preventDefault();
-      const g = parseFloat(goalIn.value), fs = flexStart.value, fe = flexEnd.value, fb = parseInt(flexBrk.value, 10);
-      const cur = OT.get();
-      OT.save({
-        ...cur,
-        goalHours: Number.isFinite(g) && g > 0 ? g : cur.goalHours,
-        flex: { start: fs || cur.flex.start, end: fe || cur.flex.end, breakMin: Number.isFinite(fb) && fb >= 0 ? fb : cur.flex.breakMin }
+    const redo = () => {
+      const d = el('input', { type: 'date', id: 'ot-day', value: v.day, required: true });
+      const type = v.type || OT.typeOf(v.day), off = type != '평일';
+      const a = timer3('ot-from', '시작', v.start), z = timer3('ot-to', '끝', v.end);
+      const brk = el('input', { type: 'number', id: 'ot-break', min: 0, max: 480, step: 5, inputMode: 'numeric', value: String(v.breakMin ?? 0), ariaLabel: '휴게 분' });
+      const n = el('input', { type: 'text', id: 'ot-note', maxLength: 100, autocomplete: 'off', value: v.note });
+      const read = () => { v.start = a.field.value; v.end = z.field.value; v.breakMin = off ? (parseInt(brk.value, 10) || 0) : 0; v.note = n.value; };
+      bad.textContent = '';
+      d.onchange = () => {
+        if (!d.value) return; read();
+        const was = v.type || OT.typeOf(v.day); v.day = d.value; v.type = '';
+        if (!editTarget && OT.typeOf(v.day) != was) fit();
+        redo(); $('ot-day')?.focus();
+      };
+      const cancelEdit = btn('취소', () => { editTarget = null; v.day = date(); v.type = ''; v.note = ''; fit(); redo(); });
+      const submitRow = editTarget
+        ? el('div', { className: 'row wrap', style: 'margin:0' }, el('button', { className: 'btn hot', textContent: '수정 저장' }), cancelEdit)
+        : el('button', { className: 'btn hot wide', textContent: '적기' });
+      const f = el('form', { noValidate: true },
+        el('div', { className: 'two' },
+          el('label', {}, '날짜', d),
+          el('label', {}, '구분', choose(OT.TYPES.map(t => [t, t]), type, '구분', t => {
+            read(); const change = (t == '평일') != !off; v.type = t; if (!editTarget && change) fit(); redo();
+          }))),
+        a, z,
+        ...(off ? [el('div', { className: 'two' }, el('label', {}, '휴게 (분, 안 빼면 0)', brk))] : [small('일찍 나왔으면 나온 시간부터 적어요. 새벽 05:00 이전 끝난 시간은 다음 날로 계산해요.')]),
+        el('div', { className: 'two' }, el('label', {}, '한 일 (안 적어도 돼요)', n)),
+        ...(Object.keys(HOLIDAYS).some(k => k.startsWith(v.day.slice(0, 4))) ? [] : [small(`${v.day.slice(0, 4)}년 공휴일은 오피스가 아직 몰라요. 공휴일이면 구분을 바꿔 주세요.`)]),
+        bad, submitRow);
+      f.onsubmit = e => {
+        e.preventDefault(); read();
+        const r = OT.entry({ date: v.day, start: v.start, end: v.end, type, breakMin: v.breakMin, note: v.note, work: editTarget?.work });
+        if (typeof r == 'string') return bad.textContent = r;
+        if (editTarget) {
+          const prevLogs = JSON.parse(JSON.stringify(OT.get().logs));
+          const updated = OT.updateEntry(editTarget.date, editTarget.id, { date: r.date, dayType: r.dayType, start: r.start, end: r.end, breakMin: r.breakMin, work: r.work, note: r.note });
+          if (!updated) return bad.textContent = '아직 저장할 수 없어요. 잠시 뒤에 다시 눌러 주세요.';
+          ym = r.date.slice(0, 7); S.otMonth = ym; editTarget = null; v.end = ''; v.note = ''; v.breakMin = 0;
+          say(`${day(ymd(r.date))} 기록을 고쳤어요.`, '되돌리기', () => OT.save({ logs: prevLogs }));
+          redo(); box.draw(); return;
+        }
+        const existing = OT.get().logs[r.date] ?? [];
+        const addOne = () => {
+          const prevLogs = JSON.parse(JSON.stringify(OT.get().logs));
+          const saved = OT.addEntry(r);
+          if (!saved) return bad.textContent = '아직 저장할 수 없어요. 잠시 뒤에 다시 눌러 주세요.';
+          ym = r.date.slice(0, 7); S.otMonth = ym;
+          const ds = OT.daySummary(r.date);
+          say(`${day(ymd(r.date))} : 인정 ${OT.span(ds.recognizedMin)} 적었어요.`, '되돌리기', () => OT.save({ logs: prevLogs }));
+          v.end = ''; v.note = ''; v.breakMin = 0; redo(); box.draw();
+        };
+        const replaceDay = () => {
+          const prevLogs = JSON.parse(JSON.stringify(OT.get().logs));
+          OT.importScheduleRows([r], { mode: 'overwrite' });
+          ym = r.date.slice(0, 7); S.otMonth = ym;
+          const ds = OT.daySummary(r.date);
+          say(`${day(ymd(r.date))} : 인정 ${OT.span(ds.recognizedMin)}으로 바꿨어요.`, '되돌리기', () => OT.save({ logs: prevLogs }));
+          v.end = ''; v.note = ''; v.breakMin = 0; redo(); box.draw();
+        };
+        if (!existing.length) return addOne();
+        const prevTxt = existing.map(x => `${x.start}~${fmtClock(x.end)}`).join(', ');
+        bad.replaceChildren(`이 날은 이미 ${prevTxt}로 적혀 있어요. `, el('div', { className: 'row wrap', style: 'margin-top:6px' }, btn('이 날에 추가하기', addOne, 'btn hot'), btn('새로 적은 것으로 바꾸기', replaceDay)));
+      };
+      fields.replaceChildren(f);
+    };
+
+    const many = () => {
+      const t = el('textarea', { id: 'ot-text', className: 'short', placeholder: '2027-01-05 18:00~21:00\n2027-01-05 08:55~21:10 (근무 09:00~18:00)\n2027-01-09 09:00~14:00 공휴일', ariaLabel: '여러 날 적기' }), seen = el('div');
+      let sums = {};
+      const photo = window.sheetPhoto?.box({
+        el, btn, small,
+        done: ({ out, mins }) => {
+          sums = mins || {};
+          t.value = [t.value.trim(), ...out].filter(Boolean).join('\n');
+          t.rows = Math.min(12, t.value.split('\n').length + 1);
+          t.oninput(); seen.scrollIntoView({ block: 'nearest' });
+        }
       });
-      say('초과근무 설정을 저장했어요.');
+      const match = r => sums[r.date] == null || sums[r.date] == r.otMin ? '' : `, 사진에는 ${OT.span(sums[r.date])}이에요. 봐 주세요`;
+      const area = el('div', {}, ...(photo ? [photo] : []), t, seen);
+      area.addEventListener('paste', e => { const f = [...(e.clipboardData?.files ?? [])].find(f => f.type.startsWith('image/')); if (f && photo) { e.preventDefault(); photo.open(f); } });
+      area.ondragover = e => e.preventDefault();
+      area.ondrop = e => { const f = e.dataTransfer?.files?.[0]; if (f && photo) { e.preventDefault(); photo.open(f); } };
+      t.oninput = () => {
+        const { rows, errors } = OT.parseScheduleText(t.value), logs = OT.get().logs;
+        const twice = rows.filter(r => logs[r.date]?.length), news = rows.filter(r => !logs[r.date]?.length);
+        const apply = (list, mode, word) => {
+          const prevLogs = JSON.parse(JSON.stringify(OT.get().logs));
+          const res = OT.importScheduleRows(list, { mode });
+          if (!res.total) return say('새로 반영할 기록이 없어요.');
+          t.value = ''; sums = {}; t.oninput();
+          ym = list[0].date.slice(0, 7); S.otMonth = ym;
+          say(`${res.total}건을 ${word}.`, '되돌리기', () => OT.save({ logs: prevLogs }));
+          box.draw();
+        };
+        seen.replaceChildren(
+          ...(rows.length ? [el('ul', {}, ...rows.map(r => el('li', { className: 'item' },
+            el('span', {}, `${day(ymd(r.date))} ${r.start}~${fmtClock(r.end)}`,
+              el('small', { textContent: `인정 ${OT.span(r.otMin)}${r.work ? `, 근무 ${r.work}` : ''}${r.exists ? ', 이미 적힌 날' : ''}${match(r)}` })))))] : []),
+          ...errors.map(err => small(`${err.lineNo}번째 줄 : ${err.reason || '모양이 달라요.'}`)),
+          el('div', { className: 'row wrap' },
+            ...(news.length ? [btn(twice.length ? `새 날 ${news.length}건만 적기` : `${news.length}건 적기`, () => apply(news, 'append', '적었어요'), 'btn hot')] : []),
+            ...(twice.length ? [btn(`이미 적힌 날에 추가하기`, () => apply(rows, 'append', '추가했어요')), btn(`이미 적힌 ${twice.length}건도 바꾸기`, () => apply(rows, 'overwrite', '바꿨어요'))] : [])));
+      };
+      more.replaceChildren(el('details', {}, el('summary', { textContent: '여러 날 한꺼번에 적기' }), area, small('한 줄에 하나씩 적어요. 근무표 사진을 붙여넣기(Ctrl+V)하거나 끌어다 놓을 수도 있어요.')));
     };
 
-    // 2) 하루 다건 추가·수정 폼 (새벽 05:00 이전 익일 자동 처리 + 해당일 유연근무 work 보존)
-    const eDate = el('input', { type: 'date', value: date(), ariaLabel: '근무 날짜' });
-    const eType = el('select', { ariaLabel: '구분' }, ...[['auto', '자동'], ['weekday', '평일'], ['weekend', '주말'], ['holiday', '휴일']].map(([v, t]) => el('option', { value: v, textContent: t })));
-    const eStart = el('input', { type: 'time', value: OT.get().flex.end || '18:00', ariaLabel: '시작 시각' });
-    const eEnd = el('input', { type: 'time', value: '20:00', ariaLabel: '종료 시각' });
-    const eBrk = el('input', { type: 'number', min: 0, max: 480, step: 5, value: '0', ariaLabel: '휴게 분' });
-    const eNote = el('input', { type: 'text', placeholder: '메모 (예 : 아침 조기출근, 야근)', maxLength: 100, ariaLabel: '메모' });
-    const holWarn = small(''); holWarn.hidden = true;
-    const checkHolWarn = () => {
-      const yr = (eDate.value || '').slice(0, 4);
-      const known = !yr || Object.keys(HOLIDAYS).some(k => k.startsWith(yr));
-      holWarn.hidden = known;
-      if (!known) holWarn.textContent = `${yr}년 공휴일은 오피스가 아직 몰라요. 공휴일이면 구분을 직접 바꿔 주세요.`;
-    };
-    eDate.onchange = checkHolWarn; checkHolWarn();
-    const eSubmit = el('button', { className: 'btn hot', textContent: '기록 추가' });
-    const eCancel = btn('취소', () => { editTarget = null; resetEntryForm(); }); eCancel.hidden = true;
-    const resetEntryForm = () => {
-      eSubmit.textContent = '기록 추가'; eCancel.hidden = true;
-      eStart.value = OT.get().flex.end || '18:00'; eEnd.value = '20:00'; eBrk.value = '0'; eNote.value = ''; eType.value = 'auto';
-    };
-    const entryForm = el('form', { className: 'ot-sec' },
-      el('div', { className: 'ot-two' },
-        el('label', {}, '날짜', eDate),
-        el('label', {}, '구분', eType),
-        el('label', {}, '시작', eStart),
-        el('label', {}, '종료', eEnd),
-        el('label', {}, '휴게(분)', eBrk),
-        el('label', {}, '메모', eNote)),
-      holWarn,
-      small('새벽 05:00 이전 종료 시각은 다음 날로 자동 계산돼요. 평일 조기출근은 1시간 이상일 때 저녁 초과근무와 합산돼요.'),
-      el('div', { className: 'row wrap', style: 'margin:0' }, eSubmit, eCancel));
-    entryForm.onsubmit = e => {
-      e.preventDefault();
-      const d = eDate.value, s = eStart.value, en = eEnd.value, br = parseInt(eBrk.value, 10) || 0, nt = eNote.value.trim();
-      const dt = eType.value == 'auto' ? OT.detectDayType(d) : eType.value;
-      if (!d || !s || !en) return say('날짜와 시작·종료 시각을 입력해 주세요.');
-      const check = OT.entry({ date: d, dayType: dt, start: s, end: en, breakMin: br, note: nt, work: editTarget?.work });
-      if (typeof check == 'string') return say(check);
-      const res = editTarget
-        ? OT.updateEntry(editTarget.date, editTarget.id, { date: check.date, dayType: check.dayType, start: check.start, end: check.end, breakMin: check.breakMin, work: check.work, note: check.note })
-        : OT.addEntry(check);
-      if (!res) return say('종료 시각이 시작 시각보다 늦어야 해요.');
-      ym = check.date.slice(0, 7); S.otMonth = ym;
-      const wasEdit = !!editTarget; editTarget = null; resetEntryForm();
-      say(wasEdit ? '초과근무 기록을 수정했어요.' : '초과근무 기록을 추가했어요.');
+    const usual = () => {
+      const now = OT.get(), a = timer3('ot-in', '출근', now.flex.start), z = timer3('ot-out', '퇴근', now.flex.end);
+      const n = (id, val, max) => el('input', { type: 'number', id, min: 0, max, step: 'any', inputMode: 'decimal', value: val });
+      const rest = n('ot-lunch', now.flex.breakMin, 240), goal = n('ot-goal', now.goalHours, 300), statusP = el('p', { className: 'small', role: 'status' });
+      const f = el('form', { noValidate: true }, a, z, el('div', { className: 'two' }, el('label', {}, '점심 (분)', rest), el('label', {}, '한 달 목표 (시간)', goal)), statusP, el('button', { className: 'btn hot wide', textContent: '근무시간과 목표 저장' }));
+      f.onsubmit = e => {
+        e.preventDefault();
+        const s = OT.mins(a.field.value), t = OT.mins(z.field.value), b = +rest.value, g = +goal.value;
+        if (s == null || t == null || t <= s) return statusP.textContent = '출근과 퇴근 시간을 골라 주세요.';
+        if (!(b >= 0 && b <= 240)) return statusP.textContent = '점심은 0부터 240분까지 적어 주세요.';
+        if (!(g > 0 && g <= 300)) return statusP.textContent = '목표는 1부터 300시간까지 적어 주세요.';
+        if (!OT.save({ goalHours: g, flex: { start: a.field.value, end: z.field.value, breakMin: b } })) return statusP.textContent = '아직 저장할 수 없어요. 잠시 뒤에 다시 눌러 주세요.';
+        const w = t - s - b;
+        statusP.textContent = `저장했어요. 점심을 빼면 하루 ${OT.span(Math.max(0, w))} 근무예요.${w == 480 ? '' : ' 8시간이 맞는지 봐 주세요.'}`;
+        if (!editTarget) { fit(); redo(); }
+        box.draw();
+      };
+      flex.replaceChildren(el('details', {}, el('summary', { textContent: '유연근무 시간과 한 달 목표' }), f, small('앞으로 적는 평일 기록부터 적용돼요. 과거 기록의 근무시간은 그대로 남아요.')));
     };
 
-    // 3) 근무표 사진 마스킹 + AI 인식(sheet-photo.js) 및 텍스트 여러 줄 일괄 반영
-    const txt = el('textarea', { className: 'ot-txt', placeholder: '2027-01-05 18:00~21:00\n2027-01-05 08:55~21:10 (근무 09:00~18:00)\n2027-01-09 09:00~14:00 60 공휴일', ariaLabel: '근무표 일괄 입력' });
-    const previewWrap = el('div', { className: 'grid' });
-    const applyRow = el('div', { className: 'row wrap' });
-    const doImport = mode => {
-      if (!parsed.length) return;
-      const r = OT.importScheduleRows(parsed, { mode });
-      if (parsed[0]?.date) { ym = parsed[0].date.slice(0, 7); S.otMonth = ym; }
-      txt.value = ''; parsed = []; photoMins = {}; previewWrap.replaceChildren(); applyRow.replaceChildren();
-      say(`반영 완료 : 추가 ${r.added}건, 덮어쓰기 ${r.overwritten}건, 건너뜀 ${r.skipped}건`);
-    };
-    const renderPreview = () => {
-      const { rows, errors } = OT.parseScheduleText(txt.value);
-      parsed = rows;
-      const KIND = { weekday: '평일', weekend: '토요일', holiday: '공휴일' };
-      const diffNote = r => photoMins[r.date] != null && photoMins[r.date] != r.otMin ? ` (사진 ${OT.formatMinutes(photoMins[r.date])})` : '';
-      previewWrap.replaceChildren(
-        ...(rows.length ? [el('table', {},
-          el('thead', {}, el('tr', {}, ...['날짜', '시간', '휴게', '구분', '인정', '상태'].map(h => el('th', { textContent: h })))),
-          el('tbody', {}, ...rows.map(r => el('tr', {},
-            el('td', { textContent: r.date }),
-            el('td', { textContent: `${r.start}~${fmtClock(r.end)}${r.work ? ` (${r.work})` : ''}` }),
-            el('td', { className: 'n', textContent: `${r.breakMin}분` }),
-            el('td', { textContent: KIND[r.dayType] }),
-            el('td', { className: 'n', textContent: OT.formatMinutes(r.otMin) + diffNote(r) }),
-            el('td', {}, el('span', { className: 'ot-tag' + (r.exists ? ' dup' : ' alt'), textContent: r.exists ? '기존 있음' : '신규' }))))))] : []),
-        ...(errors.length ? [small(`형식 오류 ${errors.length}줄 : ` + errors.map(x => `${x.lineNo}행(${x.reason || '형식 오류'})`).join(', '))] : [])
-      );
-      applyRow.replaceChildren(...(rows.length ? [
-        btn('기존 날짜 건너뛰고 반영', () => doImport('skip'), 'btn hot'),
-        btn('기존 날짜에 추가 반영', () => doImport('append'), 'btn'),
-        btn('기존 날짜 덮어쓰기', () => doImport('overwrite'), 'btn')
-      ] : []));
-    };
-    const parseBtn = btn('미리보기', renderPreview);
+    const step = delta => { const [y, m] = ym.split('-').map(Number); ym = date(new Date(y, m - 1 + delta, 1)).slice(0, 7); S.otMonth = ym; box.draw(); };
+    pen.append(head, told, fields, ul, more, flex, el('p', { className: 'small' }, '실제 인정 시간은 근무 시스템이 기준이에요. 근거 : ', link('https://www.law.go.kr/' + encodeURI('법령/지방공무원수당등에관한규정/제15조'), '지방공무원 수당 등에 관한 규정 제15조')));
 
-    const photo = window.sheetPhoto?.box({
-      el, btn, small,
-      done: ({ out, mins }) => {
-        photoMins = mins || {};
-        txt.value = [txt.value.trim(), ...out].filter(Boolean).join('\n');
-        renderPreview();
-        previewWrap.scrollIntoView({ block: 'nearest' });
-      }
-    });
-    const drop = el('div', { className: 'ot-drop', tabIndex: 0, textContent: '근무표 사진 드래그 · 붙여넣기(Ctrl+V) — 이름/생일 분홍 가림 지원' });
-    const imgEl = el('img', { className: 'ot-preview', hidden: true, alt: '미리보기 이미지' });
-    const clearImg = btn('이미지 지우기', () => { if (imgUrl) URL.revokeObjectURL(imgUrl); imgUrl = ''; imgEl.hidden = true; imgEl.src = ''; clearImg.hidden = true; }); clearImg.hidden = true;
-    const showFile = f => {
-      if (!f || !f.type?.startsWith('image/')) return;
-      if (photo) { photo.open(f); return; }
-      if (imgUrl) URL.revokeObjectURL(imgUrl);
-      imgUrl = URL.createObjectURL(f); imgEl.src = imgUrl; imgEl.hidden = false; clearImg.hidden = false;
-    };
-    drop.onclick = () => document.getElementById('ot-file')?.click();
-    drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
-    drop.ondragleave = () => drop.classList.remove('over');
-    drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); showFile(e.dataTransfer?.files?.[0]); };
-    const handlePaste = e => {
-      const items = [...(e.clipboardData?.items ?? [])], img = items.find(x => x.type?.startsWith('image/'));
-      if (img) { e.preventDefault(); showFile(img.getAsFile()); }
-    };
-    drop.onpaste = handlePaste;
-    txt.onpaste = handlePaste;
-
-    const batchBox = el('details', { className: 'ot-sec', style: 'margin-top:8px' },
-      el('summary', { textContent: '근무표 사진 · 여러 줄 일괄 입력' }),
-      ...(photo ? [photo] : []), drop, imgEl, clearImg, txt, el('div', { className: 'row', style: 'margin:0 0 8px' }, parseBtn), previewWrap, applyRow);
-
-    // 4) 일자별 다건 기록 목록
-    const listWrap = el('div', { className: 'ot-sec' });
-    const lawRef = el('p', { className: 'small' }, '실제 인정 시간은 근무 시스템이 기준이에요. 근거 : ', link('https://www.law.go.kr/' + encodeURI('법령/지방공무원수당등에관한규정/제15조'), '지방공무원 수당 등에 관한 규정 제15조'));
-    body.append(entryForm, listWrap, batchBox, flexForm, lawRef);
-    box.append(head, barWrap, body);
-
-    const KIND_KO = { weekday: '평일', weekend: '토요일', holiday: '공휴일' };
     function draw() {
-      const sum = OT.monthSummary(ym), [y, m] = sum.ym.split('-').map(Number);
-      ymTitle.textContent = `${y}년 ${m}월 초과근무`;
-      summaryTxt.textContent = `${OT.formatMinutes(sum.totalMin)} / 목표 ${sum.goalHours}시간 (한도 ${sum.limitHours}시간${sum.overLimitMin ? `, 초과 ${OT.formatMinutes(sum.overLimitMin)}` : ''})`;
-      barWrap.replaceChildren(bar(sum.pct));
-      if (document.activeElement != goalIn) goalIn.value = sum.goalHours;
-      if (document.activeElement != flexStart) flexStart.value = sum.flex.start;
-      if (document.activeElement != flexEnd) flexEnd.value = sum.flex.end;
-      if (document.activeElement != flexBrk) flexBrk.value = sum.flex.breakMin;
-
-      listWrap.replaceChildren(...(sum.days.length ? sum.days.map(d => {
-        const rows = d.entries.map(r => el('li', { className: 'item', style: 'gap:6px;padding:4px 0' },
-          el('span', { style: 'flex:1;font-size:14px', textContent: `${r.start}~${fmtClock(r.end)} (${KIND_KO[r.dayType]}${r.work ? `, 근무 ${r.work}` : ''}${r.dayType != 'weekday' && r.breakMin ? `, 휴게 ${r.breakMin}분` : ''})${r.note ? ' · ' + r.note : ''}` }),
-          btn('수정', () => {
-            editTarget = { date: r.date, id: r.id, work: r.work || '' };
-            const endForInput = OT.mins(r.end) >= 1440 ? `${String(Math.floor(OT.mins(r.end) / 60) - 24).padStart(2, '0')}:${r.end.slice(3)}` : r.end;
-            eDate.value = r.date; eType.value = r.dayType; eStart.value = r.start; eEnd.value = endForInput; eBrk.value = String(r.breakMin ?? 0); eNote.value = r.note ?? '';
-            checkHolWarn();
-            eSubmit.textContent = '수정 저장'; eCancel.hidden = false; eStart.focus();
-          }),
-          cross(`${r.date} ${r.start} 기록 지우기`, () => { OT.removeEntry(r.date, r.id); say('초과근무 기록을 지웠어요.'); })));
-        return el('div', { className: 'ot-day' },
-          el('div', { className: 'ot-day-h' },
-            el('span', { textContent: `${d.date} (${d.count}건)` }),
-            el('span', { textContent: `인정 ${OT.formatMinutes(d.recognizedMin)}` })),
-          el('ul', {}, ...rows));
-      }) : [el('p', { className: 'empty', textContent: '이달 초과근무 기록이 없어요.' })]));
+      const can = store.can('home'), sum = OT.monthSummary(ym), n = +sum.ym.slice(5), hours = Math.floor(sum.totalMin / 60), over = sum.overLimitMin > 0;
+      const b = btn('', () => { S.ot = !S.ot; draw(); }, 'cell' + (over ? ' much' : ''));
+      b.dataset.k = 'ot'; b.disabled = !can; b.ariaExpanded = String(!!S.ot);
+      b.append(el('span', { textContent: `${n}월 초과근무` }), el('b', { textContent: sum.days.length ? hours + '시간' : '적기' }), el('small', { textContent: `목표 ${num(sum.goalHours)}시간` }), bar(sum.pct));
+      const had = cells.contains(document.activeElement); cells.replaceChildren(b); if (had) b.focus();
+      pen.hidden = !S.ot || !can; if (pen.hidden) return;
+      if (!made) { made = true; fit(); redo(); many(); usual(); }
+      head.replaceChildren(Object.assign(btn('‹', () => step(-1)), { ariaLabel: '이전 달' }), el('b', { textContent: `${sum.ym.slice(0, 4)}년 ${n}월` }), Object.assign(btn('›', () => step(1)), { ariaLabel: '다음 달' }));
+      told.textContent = !sum.days.length ? '이 달에는 아직 적은 날이 없어요.' : `${sum.days.length}일, 모두 ${OT.span(sum.totalMin)}이에요.${over ? ` 수당은 한 달 ${OT.LIMIT}시간까지예요 (재난 근무 같은 예외가 있어요).` : ''}`;
+      ul.replaceChildren(...sum.days.flatMap(d => d.entries.map((r, idx) => el('li', { className: 'item' },
+        el('span', {}, `${day(ymd(d.date))} ${r.start}~${fmtClock(r.end)}${d.count > 1 ? ` (${idx + 1}/${d.count})` : ''}`,
+          el('small', { textContent: `${d.count > 1 ? `이날 합계 인정 ${OT.span(d.recognizedMin)}` : `인정 ${OT.span(d.recognizedMin)}`}${r.dayType != 'weekday' ? `, ${TYPE_KO[r.dayType]}` : ''}${r.work ? `, 근무 ${r.work}` : ''}${r.dayType != 'weekday' && r.breakMin ? `, 휴게 ${r.breakMin}분` : ''}${r.note ? `, ${r.note}` : ''}` })),
+        btn('수정', () => {
+          editTarget = { date: r.date, id: r.id, work: r.work || '' };
+          v.day = r.date; v.type = TYPE_KO[r.dayType] || ''; v.start = r.start; v.end = toPickerTime(r.end); v.breakMin = r.breakMin ?? 0; v.note = r.note ?? '';
+          redo(); fields.scrollIntoView({ block: 'nearest' });
+        }),
+        cross(`${r.date} ${r.start} 초과근무 지우기`, () => {
+          const prevLogs = JSON.parse(JSON.stringify(OT.get().logs));
+          if (OT.removeEntry(r.date, r.id)) say(`${day(ymd(r.date))} 기록을 지웠어요.`, '되돌리기', () => OT.save({ logs: prevLogs }));
+        })))));
     }
     OT.on(draw);
     return Object.assign(box, { draw });
