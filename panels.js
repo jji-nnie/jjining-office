@@ -941,10 +941,10 @@
         w.replaceChildren(el('ul', {}, ...all.map(x => el('li', {}, el('button', { type: 'button', className: 'note', onclick: () => { S.view = x.id; live.draw(); $('body').scrollTop = 0; } }, el('span', { textContent: x.tag }), el('b', { textContent: x.topic }), el('small', { textContent: who(x) + (Object.keys(x.sums ?? {}).length ? ', 정리함' : '') }))))), ...moreBtn('meetings'), small(link(M.URL, '노션 회의록 열기')));
       };
     }],
-    study: ['공부 시간', ['study', 'home', 'goal'], box => {
-      const year = yearBox(['learn', 'law']), w = el('div'), total = el('p', { className: 'sum' }), info = el('p', { className: 'empty', role: 'status' }), b = [10, 30, 60, -10].map(n => btn((n > 0 ? '+' : '−') + Math.abs(n) + '분', () => study(n), n > 0 ? 'btn hot grow' : 'btn grow')); box.append(total, el('div', { className: 'row' }, ...b), info, year, w);
+    study: ['공부 시간', ['study'], box => {
+      const w = el('div'), total = el('p', { className: 'sum' }), info = el('p', { className: 'empty', role: 'status' }), b = [10, 30, 60, -10].map(n => btn((n > 0 ? '+' : '−') + Math.abs(n) + '분', () => study(n), n > 0 ? 'btn hot grow' : 'btn grow')); box.append(total, el('div', { className: 'row' }, ...b), info, w);
       return () => {
-        year.draw(); const now = new Date(), mon = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getDay() + 6) % 7), week = [...'월화수목금토일'].map((n, i) => [n, store.get('study', date(new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + i)))?.min ?? 0]), today = store.get('study', date())?.min ?? 0, top = Math.max(120, ...week.map(r => r[1]));
+        const now = new Date(), mon = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getDay() + 6) % 7), week = [...'월화수목금토일'].map((n, i) => [n, store.get('study', date(new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + i)))?.min ?? 0]), today = store.get('study', date())?.min ?? 0, top = Math.max(120, ...week.map(r => r[1]));
         info.textContent = waitText('study'); b.forEach(x => x.disabled = !store.can('study')); b[3].disabled ||= !today; total.textContent = `오늘 ${today}분, 이번 주 ${week.reduce((a, r) => a + r[1], 0)}분`; w.replaceChildren(...week.map(([n, v]) => el('div', { style: 'margin-bottom:10px' }, `${n} : ${v}분`, bar(v / top * 100))));
       };
     }],
@@ -958,11 +958,11 @@
       };
       box.append(f, info, w); return () => { const rows = store.all('books'); lock('books', f); sync(w, rows, make); info.textContent = waitText('books') || (rows.length ? '' : '읽는 책의 제목과 쪽수를 적어 보세요.'); };
     }],
-    goal: ['목표 나무', ['goal', 'home'], box => {
-      const GOAL_CAT = { default: ['기본', '#ff3f6c', '#ffd0dc'], ai: ['AI챔피언', '#4c9bff', '#cfe4ff'], lang: ['영어·중국어', '#ffbb2e', '#fff0b8'], fitness: ['바레·러닝', '#1f8a64', '#a6eed0'], study: ['상시학습·법정의무교육', '#8b7bf2', '#dcd6ff'] };
-      const goalCat = g => g.category && GOAL_CAT[g.category] ? g.category : /^year-/.test(g.id ?? '') ? 'study' : 'default';
+    goal: ['목표 나무', ['goal'], box => {
+      const GOAL_CAT = { default: ['기본', '#ff3f6c', '#ffd0dc'], ai: ['AI챔피언', '#4c9bff', '#cfe4ff'], lang: ['영어·중국어', '#ffbb2e', '#fff0b8'], fitness: ['바레·러닝', '#1f8a64', '#a6eed0'] };
+      const goalCat = g => g.category && GOAL_CAT[g.category] ? g.category : 'default';
       const spots = [[10, 3], [15, 3], [20, 3], [6, 6], [12, 6], [18, 6], [24, 6], [4, 10], [9, 10], [15, 10], [21, 10], [25, 10], [7, 14], [12, 14], [17, 14], [22, 14]];
-      const tree = el('div', { className: 'tree' }), pick = el('div', { className: 'gpick' }), ul = el('ul'), info = el('p', { className: 'empty', role: 'status' }), i = el('input', { type: 'text', id: 'goal-new', placeholder: '새 목표', ariaLabel: '새 목표', maxLength: 200, autocomplete: 'off' }), f = el('form', { className: 'row' }, i, el('button', { className: 'btn hot', textContent: '추가' })), year = yearBox(['learn', 'law']);
+      const tree = el('div', { className: 'tree' }), pick = el('div', { className: 'gpick' }), ul = el('ul'), info = el('p', { className: 'empty', role: 'status' }), i = el('input', { type: 'text', id: 'goal-new', placeholder: '새 목표', ariaLabel: '새 목표', maxLength: 200, autocomplete: 'off' }), f = el('form', { className: 'row' }, i, el('button', { className: 'btn hot', textContent: '추가' }));
       let cat = 'default';
       const drawPick = () => pick.replaceChildren(...Object.entries(GOAL_CAT).map(([k, [label, c]]) => {
         const b = btn('', () => { cat = k; drawPick(); }, 'chip'); b.ariaPressed = String(cat == k);
@@ -974,14 +974,13 @@
         c.onchange = () => store.edit('goal', row.id, { done: c.checked });
         return Object.assign(el('li', { className: 'item' }, l, x), { fill(r) { const [, fill] = GOAL_CAT[goalCat(r)]; c.checked = !!r.done; dot.style.background = fill; t.textContent = r.text; l.className = r.done ? 'done' : ''; x.ariaLabel = r.text + ' 지우기'; c.disabled = x.disabled = !store.can('goal'); } });
       };
-      box.append(tree, f, pick, info, ul, year);
+      box.append(tree, f, pick, info, ul);
       return () => {
         const rows = store.all('goal'), done = rows.filter(g => g.done), n = done.length;
         lock('goal', f); for (const b of pick.children) b.disabled = !store.can('goal');
         sync(ul, rows, make); info.textContent = waitText('goal') || (rows.length ? '' : '목표를 적고, 이루면 눌러 주세요. 나무에 열매가 열려요.');
         tree.innerHTML = `<svg viewBox="0 0 32 26" role="img" aria-label="열매 ${n}개가 열린 나무"><path fill="#a5672f" d="M14 17h4v8h-4z"/><path fill="#5c1c42" d="M9 1h14v1h4v3h3v11h-3v3H5v-3H2V5h3V2h4z"/><path fill="#5cc98a" d="M9 2h14v2h4v2h2v9h-3v3H6v-3H3V6h2V4h4z"/><path fill="#8ae5ae" d="M10 3h6v1h-6zM6 6h3v1H6zM19 5h4v1h-4zM13 12h4v1h-4z"/><path fill="#7fd67a" d="M0 25h32v1H0z"/>${done.slice(0, spots.length).map((g, idx) => { const [x, y] = spots[idx], [, fill, hi] = GOAL_CAT[goalCat(g)]; return `<path fill="#5c1c42" d="M${x} ${y}h3v3h-3z"/><path fill="${fill}" d="M${x} ${y}h3v2h-3z"/><path fill="${hi}" d="M${x} ${y}h1v1h-1z"/>`; }).join('')}</svg>`;
         tree.append(el('p', { textContent: `이룬 목표 ${n}개` + (n > spots.length ? ` (+${n - spots.length}개 더 열렸어요!)` : '') }), el('div', { className: 'legend' }, ...Object.values(GOAL_CAT).map(([label, c]) => el('span', {}, el('i', { style: `background:${c}` }), label))));
-        year.draw();
       };
     }],
     aichamp: ['AI챔피언', ['home', 'projects', 'goal'], box => {
