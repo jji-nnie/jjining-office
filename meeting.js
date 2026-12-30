@@ -46,13 +46,11 @@ window.meeting = (() => {
     say: (m, r) => `${RULE}\n\n${script(m)}\n\n${r > 1 ? '지금까지 나온 말에 이어서, 클로드의 다음 의견을 말해. 찌닝이나 다른 AI가 한 말이 있으면 그 말에 직접 답하고, 앞에서 한 말을 되풀이하지 마.' : '이 주제에 대한 클로드의 첫 의견을 말해.'} 3문장에서 5문장으로, 바로 해 볼 수 있는 행동 하나를 꼭 넣어.`,
     sum: m => `${RULE}\n\n${script(m)}\n\n이 회의를 정리해. 첫 줄은 "결론 : "으로 시작하는 한 문장, 그 아래에 "할 일 : "로 시작하는 줄을 1개에서 3개 써. 의견이 갈린 곳이 있으면 마지막에 "더 생각할 점 : " 한 줄을 더해. 회의에 나오지 않은 내용은 넣지 마.`
   };
-  const checkSend = (text, who = 'claude') => window.aiGuard?.canSend?.(text, { who, channel: 'meeting' }) ?? { ok: true, text };
   const GONE = ['not_granted', 'sampling_disabled', 'capability_disabled', 'capability_removed'];
   async function ask(kind, id, round) {
     if (S.busy || !sample) return false; const ctrl = new AbortController(), busy = S.busy = { who: 'claude', kind, id, round, text: '', stop: () => ctrl.abort() }; S.error = ''; tell();
     try {
-      const m = store.get('meetings', id), checked = checkSend(ASK[kind](m, round), 'claude'); if (!checked.ok) { S.error = checked.reason; return false; }
-      const out = await sample(checked.text, { signal: ctrl.signal, cache: false, modelTier: 'default', onText: ({ text }) => { busy.text = text; ears.forEach(f => f('text')); } });
+      const m = store.get('meetings', id), out = await sample(ASK[kind](m, round), { signal: ctrl.signal, cache: false, modelTier: 'default', onText: ({ text }) => { busy.text = text; ears.forEach(f => f('text')); } });
       const text = out.text.trim() + (out.truncated ? '\n(답이 길어서 여기까지만 왔어요.)' : ''); if (!text) throw { code: 'empty' };
       const now = store.get('meetings', id); if (!now) return false;
       if (kind == 'sum') store.edit('meetings', id, { sums: { ...now.sums, ['r' + round]: text } }); else store.edit('meetings', id, { turns: [...now.turns, { who: 'claude', round, text }] });
@@ -82,8 +80,7 @@ window.meeting = (() => {
     if (S.busy || !store.get('meetings', id)) return; const me = NAME[who], ctrl = new AbortController(), busy = S.busy = { who, kind: 'say', id, round, text: '', stop: () => { busy.stopped = true; ctrl.abort(); } }; tell();
     try {
       const m = store.get('meetings', id), prompt = `${script(m)}\n\n이 주제에 대한 ${me}의 의견을 말해. 앞에서 나온 말에 직접 답하고, 동의하면 이유나 새로운 방법을 더하고, 생각이 다르면 다르다고 말해. 앞의 말을 되풀이하지 마. ${round > 1 ? '새로 나온 질문이나 반대 의견에 먼저 답하고, 생각이 바뀌었으면 바뀌었다고 말해. ' : ''}3문장에서 5문장으로 써.`;
-      const checked = checkSend(prompt, who); if (!checked.ok) { S.error = checked.reason; return; }
-      const call = async () => { const late = setTimeout(() => ctrl.abort(), 45000); try { return await relay.callTool(RELAY, GUESTS[who], { prompt: checked.text, system: rule(me) }, { signal: ctrl.signal, cache: false }); } finally { clearTimeout(late); } };
+      const call = async () => { const late = setTimeout(() => ctrl.abort(), 45000); try { return await relay.callTool(RELAY, GUESTS[who], { prompt, system: rule(me) }, { signal: ctrl.signal, cache: false }); } finally { clearTimeout(late); } };
       const gone = new Promise((_, no) => ctrl.signal.addEventListener('abort', () => no({ code: 'cancelled' }))); await Promise.race([turnForAsking(), gone]);
       let p = (await call().catch(async e => { if (ctrl.signal.aborted || /아직 없어요/.test(e?.message ?? '')) throw e; await Promise.race([rest(Math.min(Math.max(e?.retryAfterMs ?? 0, 2000), 8000)), gone]); return call(); })).payload; if (typeof p == 'string') try { p = JSON.parse(p); } catch { p = { text: p }; }
       const text = p?.text?.trim?.(); if (!text) throw { code: 'empty' }; S[who] = 'on';
@@ -97,9 +94,8 @@ window.meeting = (() => {
   }
   // one piece of work for one AI, outside any meeting (jobs.js, team.js). Throws { told } with a reason 찌닝 can read
   async function think(prompt, system, signal, onText, extra = {}) { // 클로드, with web search or with tools when extra says so
-    const checked = checkSend(prompt, 'claude'); if (!checked.ok) throw { told: checked.reason };
     try {
-      if (!sample) throw { code: 'not_granted' }; const out = await sample(`${system}\n\n${checked.text}`, { signal, ...(extra.tools ? {} : { cache: false }), modelTier: 'default', onText: ({ text }) => onText(text), ...extra }), text = out.text.trim(); if (!text) throw { code: 'empty' }; return { text: text + (out.truncated ? '\n(글이 길어서 여기까지만 왔어요.)' : ''), sources: out.sources ?? [] };
+      if (!sample) throw { code: 'not_granted' }; const out = await sample(`${system}\n\n${prompt}`, { signal, ...(extra.tools ? {} : { cache: false }), modelTier: 'default', onText: ({ text }) => onText(text), ...extra }), text = out.text.trim(); if (!text) throw { code: 'empty' }; return { text: text + (out.truncated ? '\n(글이 길어서 여기까지만 왔어요.)' : ''), sources: out.sources ?? [] };
     } catch (e) { if (GONE.includes(e?.code)) { S.claude = 'no'; tell(); } throw { told: GONE.includes(e?.code) ? '클로드를 쓸 수 없어요. claude.ai 에서 열고, 물어보면 허용을 눌러 주세요.' : e?.code == 'rate_limited' ? '지금은 클로드 사용량이 다 찼어요. 잠시 뒤에 다시 시켜 주세요.' : undefined }; }
   }
   const canSearch = async () => { try { return !!(await sample.limits()).webSearch; } catch { return false; } };
@@ -116,11 +112,10 @@ window.meeting = (() => {
   const articled = t => /^\s*제\d+조/m.test(t) && !/NOT_FOUND|UNCONFIRMED|UPSTREAM/.test(t.slice(0, 400));
   async function askLaw(tool, input, signal, more) { const r = await law.callTool(LAW, tool, input, { signal, ...more }), t = typeof r.payload == 'string' ? r.payload : r.result?.content?.map(c => c.text ?? '').join('\n') || JSON.stringify(r.payload ?? ''); if (!t.trim()) throw new Error('결과가 없어요.'); return t; }
   async function solo(who, prompt, system, signal, onText) {
-    const checked = checkSend(prompt, who); if (!checked.ok) throw { told: checked.reason };
-    if (who == 'claude') return (await think(checked.text, system, signal, onText)).text; const me = NAME[who];
+    if (who == 'claude') return (await think(prompt, system, signal, onText)).text; const me = NAME[who];
     const ctrl = new AbortController(), end = () => ctrl.abort(), late = setTimeout(end, 90000); signal.addEventListener('abort', end);
     try {
-      let p = (await relay.callTool(RELAY, GUESTS[who], { prompt: checked.text, system }, { signal: ctrl.signal, cache: false })).payload; if (typeof p == 'string') try { p = JSON.parse(p); } catch { p = { text: p }; }
+      let p = (await relay.callTool(RELAY, GUESTS[who], { prompt, system }, { signal: ctrl.signal, cache: false })).payload; if (typeof p == 'string') try { p = JSON.parse(p); } catch { p = { text: p }; }
       const text = p?.text?.trim?.(); if (!text) throw { code: 'empty' }; if (S[who] != 'on') { S[who] = 'on'; tell(); } return text;
     } catch (e) { throw { told: e?.code == 'tool_error' && /(?:제미나이|챗GPT|중계 서버|회의 내용|질문이)[^"\\\n]*/.exec(e.message ?? '')?.[0] || LINK[e?.code] || undefined }; }
     finally { clearTimeout(late); }
@@ -141,15 +136,14 @@ window.meeting = (() => {
     let p = result?.payload; if (typeof p == 'string') try { p = JSON.parse(p); } catch { return; } const text = p?.text?.trim?.(), m = store.get('meetings', id); if (!text || !m || turn(m, 'bird', r)) return;
     const i = m.turns.findLastIndex(t => t.round <= r) + 1; store.edit('meetings', id, { turns: [...m.turns.slice(0, i), { who: 'bird', round: r, text }, ...m.turns.slice(i)] }); await record(id, 'bird', r, true);
   }
-  function start(topic) {
-    const checked = checkSend(topic, 'claude'); if (!checked.ok) { S.error = checked.reason; tell(); return false; } topic = checked.text;
-    if (S.busy || S.run || !sample || !store.can('meetings')) return false; const d = new Date(), t = `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
+  // ok : 찌닝 has seen the warning about something private in the words
+  function start(topic, ok) {
+    if (!ok && window.shield.scan(topic).length || S.busy || S.run || !sample || !store.can('meetings')) return false; const d = new Date(), t = `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
     const tags = all().map(m => m.tag); let tag = t; for (let i = 2; tags.includes(tag); i++) tag = `${t} #${i}`;
     const id = store.add('meetings', { topic, tag, turns: [], sums: {}, notion: {} }); S.note = ''; record(id, 'topic', 1); talk(id, 1, S.plan.n); return true; // the topic is in Notion before anyone speaks
   }
-  function more(m, mine) {
-    if (mine) { const checked = checkSend(mine, 'claude'); if (!checked.ok) { S.error = checked.reason; tell(); return false; } mine = checked.text; }
-    if (S.busy || S.run || !sample || !store.can('meetings')) return false; let r = rounds(m); if (turn(m, 'claude', r)) r++;
+  function more(m, mine, ok) {
+    if (mine && !ok && window.shield.scan(mine).length || S.busy || S.run || !sample || !store.can('meetings')) return false; let r = rounds(m); if (turn(m, 'claude', r)) r++;
     if (mine) store.edit('meetings', m.id, { turns: [...m.turns, { who: 'me', round: r, text: mine }] }), record(m.id, 'me', r); talk(m.id, r, S.plan.n); return true;
   }
 
@@ -202,9 +196,8 @@ window.meeting = (() => {
   const unsure = new Set(); // meetings whose topic may or may not have arrived
   // ---- 찌닝 corrects a topic or own words that are already in Notion. m.edits remembers what is still to be changed there; the key is t1 (the topic) or m + the round
   const inNotion = (m, k) => !!m.notion?.[k] || !!m.notion?.['r' + k.slice(1)], mine = (m, k) => k == 't1' ? m.topic : turn(m, 'me', +k.slice(1))?.text;
-  function revise(id, key, text) {
-    const checked = checkSend(text, 'claude'); if (!checked.ok) { S.error = checked.reason; tell(); return false; } text = checked.text;
-    const m = store.get('meetings', id), r = +key.slice(1); if (!m || !text || mine(m, key) == null) return false; if (mine(m, key) == text) return true;
+  function revise(id, key, text, ok) {
+    if (!ok && window.shield.scan(text).length) return false; const m = store.get('meetings', id), r = +key.slice(1); if (!m || !text || mine(m, key) == null) return false; if (mine(m, key) == text) return true;
     if (!store.edit('meetings', id, { edits: { ...m.edits, [key]: true }, ...(key == 't1' ? { topic: text, first: m.first ?? m.topic } : { turns: m.turns.map(t => t.who == 'me' && t.round == r ? { ...t, text } : t) }) })) return false;
     record(id, 'fix', key); return true;
   }
@@ -239,7 +232,7 @@ window.meeting = (() => {
   let caught = false;
   async function catchUp() {
     if (caught || !mcp || !store.can('meetings')) return; caught = true;
-    for (const m of all().filter(m => Date.now() - m.at < 7 * 864e5 && Date.now() - m.at > 6e5).reverse()) for (let i = 0; i < 20; i++) {
+    for (const m of all().filter(m => !m.loaded && Date.now() - m.at < 7 * 864e5 && Date.now() - m.at > 6e5).reverse()) for (let i = 0; i < 20; i++) {
       const now = store.get('meetings', m.id), x = now && !S.run && !S.busy && missing(now); if (!x) break; await record(m.id, ...x, true); if (JSON.stringify(missing(store.get('meetings', m.id) ?? now)) == JSON.stringify(x)) return; // it did not work : the reason is on the screen
     }
   }

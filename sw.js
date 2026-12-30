@@ -1,0 +1,79 @@
+// 찌닝 오피스 PWA 서비스워커 : 업데이트 캐시 안전 처리 (HTML/JS/CSS Network-First, API/인증 캐시 제외)
+const CACHE_NAME = 'jjining-office-v2027-1';
+const APP_SHELL = [
+  './',
+  './index.html',
+  './manifest.json',
+  './icon.svg',
+  './data.js',
+  './store.js',
+  './shield.js',
+  './overtime-tracker.js',
+  './meeting.js',
+  './papers.js',
+  './jobs.js',
+  './team.js',
+  './care.js',
+  './backup.js',
+  './panels.js',
+  './office.js'
+];
+
+self.addEventListener('install', event => {
+  self.skipWaiting();
+  event.waitUntil(
+    caches.open(CACHE_NAME).then(cache =>
+      Promise.allSettled(APP_SHELL.map(url => cache.add(new Request(url, { cache: 'reload' }))))
+    )
+  );
+});
+
+self.addEventListener('activate', event => {
+  event.waitUntil(
+    caches.keys()
+      .then(keys => Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k))))
+      .then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('fetch', event => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+
+  const url = new URL(req.url);
+  // 외부 API, Supabase, 인증, 동적 /api/ 엔드포인트는 절대 캐시하지 않음
+  if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/api/')) return;
+
+  const isDocOrCode = req.mode === 'navigate' || /\.(?:html|js|css|json)$/i.test(url.pathname) || url.pathname === '/';
+
+  if (isDocOrCode) {
+    // Network-First: 배포 업데이트 시 항상 최신 버전을 먼저 받고, 오프라인일 때만 캐시 폴백
+    event.respondWith(
+      fetch(req)
+        .then(res => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then(cache => cache.put(req, copy)).catch(() => {});
+          }
+          return res;
+        })
+        .catch(() => caches.match(req).then(hit => hit || (req.mode === 'navigate' ? caches.match('./index.html') : undefined)))
+    );
+    return;
+  }
+
+  // 이미지/정적 자산: Stale-While-Revalidate
+  event.respondWith(
+    caches.match(req).then(cached => {
+      const fresh = fetch(req).then(res => {
+        if (res && res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then(cache => cache.put(req, copy)).catch(() => {});
+        }
+        return res;
+      }).catch(() => cached);
+      return cached || fresh;
+    })
+  );
+});

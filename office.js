@@ -7,7 +7,7 @@
   const map = document.getElementById('map'), stage = document.getElementById('stage'), canvas = document.getElementById('c'), still = matchMedia('(prefers-reduced-motion:reduce)').matches;
   const art = document.createElement('canvas'); art.width = W * 2; art.height = H * 2; const g = art.getContext('2d'), img = {};
   // things that open a panel : art-pixel box, floor, where the heart floats
-  const THINGS = [['book', 20, 30, 74, 84, 2, 47, 27], ['study', 78, 44, 136, 106, 2, 106, 42], ['goal', 142, 36, 184, 92, 2, 163, 30], ['base', 216, 20, 273, 62, 2, 324, 21], ['hoop', 274, 20, 332, 62, 2], ['base', 192, 62, 242, 116, 2], ['base', 222, 90, 256, 136, 2], ['hoop', 293, 95, 331, 135, 2], ['hoop', 306, 62, 352, 107, 2], ['hoop', 318, 107, 352, 114, 2], ['todo', 28, 186, 86, 209, 1, 74, 187], ['memo', 28, 210, 88, 236, 1, 57, 202], ['timer', 114, 190, 142, 222, 1, 128, 189], ['meet', 150, 222, 340, 300, 1, 322, 214]];
+  const THINGS = [['book', 20, 30, 74, 84, 2, 47, 27], ['study', 78, 44, 136, 106, 2, 106, 42], ['goal', 142, 36, 184, 92, 2, 163, 30], ['base', 216, 20, 273, 62, 2, 324, 21], ['hoop', 274, 20, 332, 62, 2], ['base', 192, 62, 242, 116, 2], ['base', 222, 90, 256, 136, 2], ['hoop', 293, 95, 331, 135, 2], ['hoop', 306, 62, 352, 107, 2], ['hoop', 318, 107, 352, 114, 2], ['todo', 28, 186, 86, 209, 1, 74, 187], ['memo', 28, 210, 88, 236, 1, 57, 202], ['plan', 114, 190, 142, 222, 1, 128, 189], ['plan', 288, 184, 343, 211, 1, 341, 188], ['meet', 150, 222, 340, 300, 1, 322, 214]];
   const put = (cls, text, x, y, c) => { const e = document.createElement(cls == 'floor' ? 'button' : 'span'); e.className = cls; e.textContent = text; if (c) e.style.setProperty('--c', c); stage.append(e); const move = (a, b) => { e.style.left = a / W * 100 + '%'; e.style.top = b / H * 100 + '%'; }; move(x, y); return Object.assign(e, { move }); };
   const signs = [[2, put('floor', '2층', 24, 17)], [1, put('floor', '1층', 24, 179)]];
   put('room', '자기개발', 154, 165, '#1f8a64'); put('room', '취미생활', 262, 165, '#b9560f'); put('room', '업무', 75, 329, '#c93068'); put('room', 'AI 회의실', 248, 329, '#6350d0');
@@ -15,6 +15,8 @@
   // each assistant is a link to its own app or site. The table below them still opens the meeting
   FRIENDS.forEach(([k, n], i) => { const a = document.createElement('a'); Object.assign(a, { className: 'home', href: window.facts.HOMES[k], target: '_blank', rel: 'noopener', title: n + ' 열기', ariaLabel: n + ' 열기', draggable: false }); a.style.cssText = `left:${(158 + i * 36) / W * 100}%;top:${232 / H * 100}%;width:${36 / W * 100}%;height:${37 / H * 100}%`; a.onclick = e => { e.stopPropagation(); if (moved) e.preventDefault(); }; stage.append(a); });
   put('board', '회의 주제', 248, 201.5);
+  const care = document.createElement('button'); care.type = 'button'; care.className = 'care'; care.style.cssText = `left:${174 / W * 100}%;top:${201.5 / H * 100}%`; care.onclick = e => { e.stopPropagation(); if (moved) return; window.panels.open('care'); }; stage.append(care);
+  const careSign = () => { const n = window.care.news(); care.className = 'care ' + (n?.kind ?? ''); care.textContent = n?.short ?? '비서 관리'; care.ariaLabel = '비서 관리' + (n ? ' : ' + n.text : ''); }; careSign(); window.store.on(n => { if (['home', 'meetings', 'jobs', 'team', 'status'].includes(n)) careSign(); }); setInterval(careSign, 6e5);
   const bubble = { claude: put('say', '', 180, 221), gemini: put('say', '', 206, 221), gpt: put('say', '', 228, 221), bird: put('say', '', 288, 221), pickle: put('say', '', 296, 221) }; for (const e of Object.values(bubble)) e.hidden = true;
   // what the meeting room shows right now : called by meeting.js
   window.scene = { say(who, text) { bubble[who].textContent = text; bubble[who].hidden = !text; }, board(text) { stage.querySelector('.board').textContent = text || '회의 주제'; } };
@@ -42,7 +44,7 @@
   let easing = 0; const glide = () => { stage.classList.add('ease'); easing = performance.now() + 340; look(); };
   const zoom = f => { view.floor = view.floor == f ? 0 : f; view.x = girl.floor == f ? girl.x - W / 4 : 0; glide(); };
   signs.forEach(([f, e]) => e.addEventListener('click', ev => { ev.stopPropagation(); if (!moved) zoom(f); }));
-  function visit(tab, i = THINGS.findIndex(t => t[0] == tab)) { const [, x0, , x1, , f] = THINGS[i]; go(tab == 'meet' ? 128 : (x0 + x1) / 2, f); if (view.floor && view.floor != f) { view.floor = f; glide(); } window.panels.open(tab); return true; }
+  function visit(tab, i = THINGS.findIndex(t => t[0] == tab)) { const [, x0, , x1, , f] = THINGS[i]; go(tab == 'meet' || tab == 'plan' ? 128 : (x0 + x1) / 2, f); if (view.floor && view.floor != f) { view.floor = f; glide(); } window.panels.open(tab); return true; }
   map.addEventListener('pointerdown', e => { drag = [e.clientX, view.x]; moved = false; });
   addEventListener('pointermove', e => { if (!drag) return; const d = e.clientX - drag[0]; if (Math.abs(d) > 8) moved = true; if (moved && view.floor) { view.x = drag[1] - d / map.clientWidth * W / 2; look(); } });
   for (const n of ['pointerup', 'pointercancel']) addEventListener(n, () => { drag = null; });
@@ -75,8 +77,15 @@
     g.strokeStyle = '#5c1c42'; for (const [turn, l] of [[(h % 12 + m / 60) / 12, 3], [m / 60, 4.4]]) { const a = turn * Math.PI * 2; for (let q = 0; q <= l; q += .5) box('#5c1c42', Math.round(125 + Math.sin(a) * q), Math.round(200 - Math.cos(a) * q), 1, 1); }
     const label = `${h}시 ${m}분`; if (canvas.dataset.time != label) canvas.dataset.time = label;
   }
+  // days left until the baseball season opens, written on the baseball half of the wall board. After opening day the little calendar shows again
+  const GLYPH = { '0': '.####. ##..## ##..## ##..## ##..## ##..## ##..## ##..## .####.', '1': '### .## .## .## .## .## .## .## .##', '2': '#####. ....## ....## ....## .####. ##.... ##.... ##.... ######', '3': '#####. ....## ....## ....## .####. ....## ....## ....## #####.', '4': '##..##. ##..##. ##..##. ##..##. ##..##. .###### ....##. ....##. ....##.', '5': '###### ##.... ##.... ##.... #####. ....## ....## ....## #####.', '6': '.####. ##.... ##.... ##.... #####. ##..## ##..## ##..## .####.', '7': '###### ....## ....## ...##. ..##.. ..##.. ..##.. ..##.. ..##..', '8': '.####. ##..## ##..## ##..## .####. ##..## ##..## ##..## .####.', '9': '.####. ##..## ##..## ##..## .##### ....## ....## ....## .####.', D: '#####. ##..## ##..## ##..## ##..## ##..## ##..## ##..## #####.', '-': '.... .... .... .... #### .... .... .... ....', A: '..##.. ..##.. .####. .####. .####. ###### ##..## ##..## ##..##', Y: '##..## ##..## .####. .####. ..##.. ..##.. ..##.. ..##.. ..##..', 개막: '#####.#.#.#####..#. ....#.#.#.#...#..#. ....#.#.#.#...#..## ....#.#.#.#...#..#. ...#..###.#####..#. ...#..#.#.......... ..#...#.#..#######. ##....#.#........#. ......#.#........#.' };
+  function opening() {
+    const text = window.facts.dday(); if (canvas.dataset.dday != text) canvas.dataset.dday = text; if (!text) return; g.fillStyle = '#fff'; g.fillRect(238, 37, 35, 21);
+    const write = (parts, y, c) => { let x = 238 + Math.floor((35 - parts.reduce((n, p) => n + p[0].length + 1, -1)) / 2); g.fillStyle = c; for (const p of parts) { p.forEach((row, j) => [...row].forEach((v, i) => { if (v == '#') g.fillRect(x + i, y + j, 1, 1); })); x += p[0].length + 1; } };
+    write([GLYPH.개막.split(' ')], 38, '#5c1c42'); write([...text].map(c => GLYPH[c].split(' ')), 49, '#d6203f');
+  }
   function draw(t) {
-    sky(); g.setTransform(2, 0, 0, 2, 0, 0); g.imageSmoothingEnabled = false; g.drawImage(img.room, 0, 0); for (const [k, x, y] of [['tig', 222, 90], ['red', 294, 92]]) g.drawImage(img[k], x, y, img[k].width / 2, img[k].height / 2); clocks();
+    sky(); g.setTransform(2, 0, 0, 2, 0, 0); g.imageSmoothingEnabled = false; g.drawImage(img.room, 0, 0); for (const [k, x, y] of [['tig', 222, 90], ['red', 294, 92]]) g.drawImage(img[k], x, y, img[k].width / 2, img[k].height / 2); clocks(); opening();
     FRIENDS.forEach(([k], i) => { const hop = still ? 0 : (i == 0 || i == 4) ? Math.round(Math.abs(Math.sin(t * 3 + i)) * 2) : Math.round((Math.sin(t * 1.7 + i) + 1) / 2); g.drawImage(img[k], 146 + i * 36, 224 - hop); });
     g.drawImage(img.table, 0, 0);
     const x = Math.round(girl.x), y = Math.round(girl.y), climb = girl.pose == 'climb', ladder = () => g.drawImage(img.ladder, LADDER.x - 16, LADDER.top);

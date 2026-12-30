@@ -1,0 +1,26 @@
+{
+  "name": "찌닝 오피스",
+  "short_name": "찌닝오피스",
+  "description": "PC·모바일이 자동 동기화되는 도트 픽셀 개인 오피스 (할 일·일정·복무·초과근무·메모·자기개발·백업)",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#ffe3ec",
+  "theme_color": "#d92a67",
+  "lang": "ko",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./jjining.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

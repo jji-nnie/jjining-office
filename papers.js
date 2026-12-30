@@ -22,6 +22,24 @@ window.papers = (() => {
   }
   // 업무보고 has its own four kinds of line : □ (a part), ○, - and ※ (a note). Whatever the AI wrote is sorted into these
   const NOTE = /^(※|\*(?!\*))\s*/, sort = blocks => { let first = true; return blocks.map(b => { if (b.t == 'table') return b; if (b.t == 'h1' && first) { first = false; return b; } const text = b.text.replace(/^[□○ㅇ◦∙•\-–]\s+/, ''); return b.t == 'h1' || b.t == 'h2' ? { t: 'h2', text: text.replace(/^□\s*/, '') } : NOTE.test(b.text) ? { t: 'note', text: b.text.replace(NOTE, '') } : { t: 'li', deep: !!b.deep, text }; }); };
+  // 기안문, 민원 답변 and 보도자료 have their own kinds of line. The number in front (1. 가. 1) 가) (1) (가)) says how deep a line is
+  const DRAFT = '기안문·협조전', LETTER = [DRAFT, '민원 답변'], PRESS = '보도자료', own3 = form => LETTER.includes(form) || form == PRESS, KA = '[가나다라마바사아자차카타파하]', STEPS = [/^(\d{1,2}\.)\s+(?!\d{1,2}\.)(.+)/, new RegExp(`^(${KA}\\.)\\s+(.+)`), /^(\d{1,2}\))\s*(.+)/, new RegExp(`^(${KA}\\))\\s*(.+)`), /^(\(\d{1,2}\))\s*(.+)/, new RegExp(`^(\\(${KA}\\))\\s*(.+)`)];
+  function dress(blocks, form) {
+    let tail = false; const head = { title: '', to: '' }, out = []; for (const b of blocks) {
+      if (b.t == 'table') { out.push(b); continue; } if (b.t == 'h1' && !head.title) { head.title = b.text.replace(/^제목\s*:\s*/, ''); out.push({ t: 'h1', text: head.title }); continue; } let m; const s = b.text;
+      if (form == PRESS) { out.push(/^(보도 일시|보도 시점|배포 일시|담당 부서|담당자|연락처|책임자)\s*:/.test(s) ? { t: 'meta', text: s } : (m = /^부제\s*:\s*(.+)/.exec(s)) ? { t: 'sub', text: m[1].replace(/^-\s*|\s*-$/g, '') } : (m = /^※\s*(.+)/.exec(s)) ? { t: 'ps', text: m[1] } : b); continue; }
+      if (form == DRAFT && !head.to && (m = /^수신(?:자)?\s*:?\s*(.+)/.exec(s))) { head.to = m[1]; continue; }
+      if ((m = /^붙\s*임(?=\s|:)\s*:?\s*(.*)/.exec(s))) { tail = true; out.push({ t: 'add', sign: '붙임', text: m[1] }); continue; }
+      if (tail && /^\d{1,2}\.\s/.test(s)) { out.push({ t: 'add', sign: '', text: s }); continue; }
+      const at = STEPS.findIndex(r => (m = r.exec(s))); out.push(at >= 0 ? { t: 'no', at, sign: m[1], text: m[2] } : b.t == 'li' ? { t: 'no', at: b.deep ? 2 : 1, sign: '-', text: s } : { t: b.t == 'p' ? 'p' : 'h2', text: s });
+    }
+    return { head, body: form == DRAFT ? out.filter(b => b.t != 'h1') : out };
+  }
+  // what goes to the clipboard : no # or | left in it, so it can be pasted into 전자결재
+  function plain(text, form) {
+    if (!own3(form)) return text; const { head, body } = dress(parse(text), form), line = b => b.t == 'table' ? b.rows.map(r => r.join('\t')).join('\n') : b.t == 'no' ? '  '.repeat(b.at) + b.sign + ' ' + b.text : b.t == 'add' ? (b.sign || '    ') + '  ' + b.text : b.t == 'li' ? (b.deep ? '  ○ ' : '□ ') + b.text : b.t == 'sub' ? `- ${b.text} -` : b.t == 'ps' ? '※ ' + b.text : b.text;
+    return [...(form == DRAFT ? [`수신  ${head.to}`, `제목  ${head.title}`, ''] : []), ...body.map(line)].join('\n');
+  }
   // which cells of a table are sums or products : { 'row,col' : { f, v } }. AI adds up badly, so the office does it again
   function sums(rows) {
     const out = {}, head = rows[0], last = rows.length - 1, A = c => (c > 25 ? String.fromCharCode(64 + c / 26 | 0) : '') + String.fromCharCode(65 + c % 26), col = r => head.findIndex(h => r.test(h.replace(/\s|\(.*\)/g, '')));
@@ -47,7 +65,12 @@ window.papers = (() => {
   }
   const el = (t, p = {}, ...kids) => { const e = Object.assign(document.createElement(t), p); e.append(...kids); return e; };
   function view(text, form) {
-    const own = form == '업무보고', box = el('div', { className: 'paper' + (own ? ' own' : '') }); for (const b of own ? sort(parse(text)) : parse(text)) box.append(b.t == 'table' ? el('div', { className: 'grid' }, el('table', {}, ...b.rows.map((r, i) => el('tr', {}, ...r.map(c => el(i ? 'td' : 'th', { textContent: c, className: num(c) != null ? 'n' : '' })))))) : el('div', { className: (b.t == 'note' ? 'ps' : b.t) + (b.deep ? ' deep' : ''), textContent: b.text })); return box;
+    const grid = b => el('div', { className: 'grid' }, el('table', {}, ...b.rows.map((r, i) => el('tr', {}, ...r.map(c => el(i ? 'td' : 'th', { textContent: c, className: num(c) != null ? 'n' : '' }))))));
+    if (own3(form)) {
+      const { head, body } = dress(parse(text), form), box = el('div', { className: 'paper ' + (form == PRESS ? 'press' : 'letter') }); if (form == DRAFT) box.append(el('div', { className: 'to' }, el('b', { textContent: '수신' }), el('span', { textContent: head.to })), el('div', { className: 'to end' }, el('b', { textContent: '제목' }), el('span', { textContent: head.title })));
+      for (const b of body) { if (b.t == 'table') { box.append(grid(b)); continue; } const e = 'sign' in b ? el('div', { className: b.t }, el('i', { textContent: b.sign }), el('span', { textContent: b.text })) : el('div', { className: b.t + (b.deep ? ' deep' : ''), textContent: b.text }); if (b.at) e.style.marginLeft = b.at * .9 + 'em'; box.append(e); } return box;
+    }
+    const own = form == '업무보고', box = el('div', { className: 'paper' + (own ? ' own' : '') }); for (const b of own ? sort(parse(text)) : parse(text)) box.append(b.t == 'table' ? grid(b) : el('div', { className: (b.t == 'note' ? 'ps' : b.t) + (b.deep ? ' deep' : ''), textContent: b.text })); return box;
   }
 
   // ---- files. 엑셀 is a zip of XML
@@ -83,7 +106,10 @@ window.papers = (() => {
   }
   let kit = null; const loadPdf = fonts => Promise.all([...fonts.map(font), kit ??= new Promise((ok, no) => document.head.append(el('script', { src: './pdf.js', onload: ok, onerror: () => { kit = null; no(new Error('pdf')); } })))]);
   // 지닝's own report form is kept in 지닝's own part of the database (home/report), not in these files, because anyone with the link can read the files
-  const mine = form => form == '업무보고' && window.store.can('home') && window.store.get('home', 'report') || null, today = () => { const d = new Date(); return `${d.getFullYear()}. ${d.getMonth() + 1}. ${d.getDate()}.(${'일월화수목금토'[d.getDay()]})`; };
+  // the names and numbers come from this browser (shield.js) at the moment the file is made. What is left empty stays as it is in the form
+  const filled = T => { if (!T?.rows) return T; const who = window.shield.get().people; return { ...T, blank: T.rows, rows: T.rows.map(([a, b, c], i) => [a, who[i]?.name?.trim() || b, who[i]?.tel?.trim() || c]) }; };
+  function named(top, T) { let from = 0; T.blank?.forEach((r, i) => [1, 2].forEach(k => { const old = `<hp:t>${esc(r[k])}</hp:t>`, at = top.indexOf(old, from); if (at < 0) return; const now = `<hp:t>${esc(T.rows[i][k])}</hp:t>`; top = top.slice(0, at) + now + top.slice(at + old.length); from = at + now.length; })); return top; }
+  const mine = form => form == '업무보고' && window.store.can('home') && filled(window.store.get('home', 'report')) || null, today = () => { const d = new Date(); return `${d.getFullYear()}. ${d.getMonth() + 1}. ${d.getDate()}.(${'일월화수목금토'[d.getDay()]})`; };
   async function pdf(text, name = '', form) {
     const T = mine(form), [thin, thick] = await loadPdf(T ? ['report-text.woff', 'report-title.woff'] : ['nanum.ttf', 'nanum-bold.ttf']), { PDFDocument, rgb, fontkit } = window.pdfKit, doc = await PDFDocument.create(); doc.registerFontkit(fontkit); doc.setTitle(name); doc.setLanguage('ko-KR'); doc.setCreator('찌닝 오피스');
     const F = {}, add = async (k, bytes, more) => { const f = await doc.embedFont(bytes, { subset: true }); F[k] = { f, has: new Set(f.getCharacterSet()), w: new Map(), ...more }; }; await add('n', thin); await add(T ? 't' : 'b', thick); if (T) F.b = { ...F.t, thick: .035 }; // the title font comes in one weight only, so bold is drawn with a thin outline
@@ -118,11 +144,19 @@ window.papers = (() => {
       const png = await doc.embedPng(Uint8Array.from(atob(T.logo), c => c.charCodeAt(0))), blocks = sort(parse(text)), black = rgb(0, 0, 0), x0 = X + 2.8, wide = 476.3, line = (a, b, c, d, thickness = .4, color = black, dash) => page.drawLine({ start: { x: a, y: b }, end: { x: c, y: d }, thickness, color, ...(dash ? { dashArray: [1.2, 1.2] } : {}) });
       page.drawImage(png, { x: x0 + 4, y: y - 56, width: 81.1, height: 53.7 }); put(T.word, x0 + 89 + (217.6 - long(T.word, 'b', 32)) / 2, y - 41, 'b', 32);
       const bx = x0 + 315.1, bw = 161.1, rh = 14.2, c1 = bx + 63.7, c2 = c1 + 38.2, day = today(); put(day, bx + (bw - long(day, 't', 11)) / 2, y - 10.8, 't', 11);
-      T.rows.forEach(([a, b, c], i) => { const at = y - rh * (i + 1) - 10.8, room = 63.7 - 6, each = [...a], gap = (room - long(a, 't', 11)) / Math.max(1, each.length - 1); let x = bx + 3; for (const ch of each) { put(ch, x, at, 't', 11); x += long(ch, 't', 11) + gap; } put(b, c2 - 5 - long(b, 't', 11), at, 't', 11); put(c, bx + bw - 3 - long(c, 't', 11), at, 't', 11); if (i) line(bx, at + 10.8, bx + bw, at + 10.8, .4, black, true); });
+      T.rows.forEach(([a, b, c], i) => { const at = y - rh * (i + 1) - 10.8, room = 63.7 - 6, each = [...a], gap = (room - long(a, 't', 11)) / Math.max(1, each.length - 1); let x = bx + 3; for (const ch of each) { put(ch, x, at, 't', 11); x += long(ch, 't', 11) + gap; } const fit = (t, room) => Math.min(11, 11 * room / long(t, 't', 11)), zb = fit(b, 33.2), zc = fit(c, bx + bw - 5 - c2); put(b, c2 - 5 - long(b, 't', zb), at, 't', zb); put(c, bx + bw - 3 - long(c, 't', zc), at, 't', zc); if (i) line(bx, at + 10.8, bx + bw, at + 10.8, .4, black, true); });
       page.drawRectangle({ x: bx, y: y - rh * (T.rows.length + 1), width: bw, height: rh * (T.rows.length + 1), borderColor: black, borderWidth: 1.1 }); line(bx, y - rh, bx + bw, y - rh, 1.1); line(c2, y - rh, c2, y - rh * (T.rows.length + 1), .4, black, true);
       y -= Math.max(58, rh * (T.rows.length + 1)) + 7; line(x0, y, x0 + wide, y, 2.8, rgb(.157, .608, .431)); const h1 = blocks[0]?.t == 'h1' ? blocks.shift().text : name, ls = fold(h1, 'b', 26, wide - 6); y -= 5; ls.forEach(t => { y -= 29; put(t, x0 + (wide - long(t, 'b', 26)) / 2, y + 3.5, 'b', 26); }); y -= 8; line(x0, y, x0 + wide, y, 1.1, rgb(.125, .227, .482));
       const KIND = { h2: ['□', 0, 25.5, 't', 17, 12], li: ['○', 7.5, 22.5, 'n', 15, 7], deep: ['-', 22.5, 15, 'n', 15, 5], note: ['※', 30, 19.5, 't', 13, 2] };
       for (const b of blocks) if (b.t == 'table') { y -= 6; table(b.rows); } else { const [sign, left, hang, k, z, before] = KIND[b.deep && b.t == 'li' ? 'deep' : b.t], step = z * 1.5; if (y < H - TOP) y -= before; need(b.t == 'h2' ? step * 3 : step); put(sign, X + left, y - (step + z) / 2 + z * .16 + (step - z) / 2, k, z); fold(b.text, k, z, WIDE - left - hang).forEach(t => { need(step); put(t, X + left + hang, y - (step + z) / 2 + z * .16 + (step - z) / 2, k, z); y -= step; }); }
+    } else if (own3(form)) {
+      const { head, body } = dress(parse(text), form), Z = 12, S = 21, hang = (sign, t, x, gap, k = 'n') => { need(S); put(safe(sign), x, y - S + 5.2, k, Z); lines(fold(t, k, Z, W - X - x - gap), x + gap, k, Z, S); };
+      if (form == DRAFT) { hang('수신', head.to, X, 38); hang('(경유)', '', X, 38); hang('제목', head.title, X, 38, 'b'); y -= 6; page.drawLine({ start: { x: X, y }, end: { x: W - X, y }, thickness: 1.2, color: ink }); y -= 10; }
+      let meta = false; for (const b of body) {
+        if (meta && b.t != 'meta') { y -= 4; page.drawLine({ start: { x: X, y }, end: { x: W - X, y }, thickness: .8, color: gray }); y -= 14; } meta = b.t == 'meta';
+        if (b.t == 'table') { y -= 4; table(b.rows); } else if (b.t == 'h1') { lines(fold(b.text, 'b', 19, WIDE), X, 'b', 19, 28, true); y -= form == PRESS ? 4 : 14; } else if (b.t == 'sub') { lines(fold(`- ${b.text} -`, 'n', 14, WIDE), X, 'n', 14, 22, true); y -= 14; } else if (b.t == 'meta') lines(fold(b.text, 'n', 10.5, WIDE), X, 'n', 10.5, 16);
+        else if (b.t == 'no') { const x = X + b.at * 12; hang(b.sign, b.text, x, long(safe(b.sign), 'n', Z) + 6); y -= 2; } else if (b.t == 'add') { if (b.sign) y -= 12; hang(b.sign, b.text, X, 36); } else if (b.t == 'li') { const x = X + (b.deep ? 14 : 0); hang(b.deep ? '○' : '□', b.text, x, 17); y -= 4; } else if (b.t == 'ps') { hang('※', b.text, X + 14, 17); y -= 4; } else { lines(fold(b.text, b.t == 'h2' ? 'b' : 'n', Z, WIDE), X, b.t == 'h2' ? 'b' : 'n', Z, S); y -= 6; }
+      }
     } else for (const b of parse(text)) {
       if (b.t == 'table') table(b.rows);
       else if (b.t == 'h1') { lines(fold(b.text, 'b', 18, WIDE), X, 'b', 18, 27, true); y -= 14; }
@@ -147,7 +181,7 @@ window.papers = (() => {
     const body = blocks.map(b => { if (b.t == 'table') return table(b.rows); const [sign, p, r, gap] = KIND[b.deep && b.t == 'li' ? 'deep' : b.t]; return par(p, r, `<hp:t>${sign}<hp:tab width="${gap}" leader="0" type="1"/>${esc(b.text)}</hp:t>`); }).join('');
     const enc = t => new TextEncoder().encode(t), OPF = 'http://www.idpf.org/2007/opf/', HPF = 'http://www.hancom.co.kr/schema/2011/hpf';
     return window.code.zip([['mimetype', enc('application/hwp+zip')], ['version.xml', enc(X + '<hv:HCFVersion xmlns:hv="http://www.hancom.co.kr/hwpml/2011/version" tagetApplication="WORDPROCESSOR" major="5" minor="1" micro="0" buildNumber="1" os="1" xmlVersion="1.4" application="Hancom Office Hangul" appVersion="11, 0, 0, 9136 WIN32LEWindows_10"/>')],
-      ['Contents/header.xml', enc(header)], ['BinData/image1.png', Uint8Array.from(atob(T.logo), c => c.charCodeAt(0))], ['Contents/section0.xml', enc(top.replace('{{제목}}', () => esc(title)).replace('{{날짜}}', today()) + body + '</hs:sec>')],
+      ['Contents/header.xml', enc(header)], ['BinData/image1.png', Uint8Array.from(atob(T.logo), c => c.charCodeAt(0))], ['Contents/section0.xml', enc(named(top, T).replace('{{제목}}', () => esc(title)).replace('{{날짜}}', today()) + body + '</hs:sec>')],
       ['Preview/PrvText.txt', enc([title, ...blocks.map(b => b.t == 'table' ? b.rows.map(r => r.join(' ')).join('\r\n') : b.text)].join('\r\n').slice(0, 1000))],
       ['Contents/content.hpf', enc(X + `<opf:package xmlns:opf="${OPF}" xmlns:hpf="${HPF}" xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" version="" unique-identifier="" id=""><opf:metadata><opf:title>${esc(title)}</opf:title><opf:language>ko</opf:language></opf:metadata><opf:manifest><opf:item id="header" href="Contents/header.xml" media-type="application/xml"/><opf:item id="image1" href="BinData/image1.png" media-type="image/png" isEmbeded="1"/><opf:item id="section0" href="Contents/section0.xml" media-type="application/xml"/></opf:manifest><opf:spine><opf:itemref idref="header" linear="yes"/><opf:itemref idref="section0" linear="yes"/></opf:spine></opf:package>`)],
       ['META-INF/container.xml', enc(X + `<ocf:container xmlns:ocf="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:hpf="${HPF}"><ocf:rootfiles><ocf:rootfile full-path="Contents/content.hpf" media-type="application/hwpml-package+xml"/><ocf:rootfile full-path="Preview/PrvText.txt" media-type="text/plain"/></ocf:rootfiles></ocf:container>`)],
@@ -155,6 +189,11 @@ window.papers = (() => {
   }
   async function hwpx(text, name, form) { // claude.ai does not hand over .hwpx files, so it travels inside a .zip
     const T = mine(form); if (T) return window.code.zip([[name + '.hwpx', new Uint8Array(await (await own(T, text, name)).arrayBuffer())]]);
+    if (own3(form)) {
+      const make = await load(), { head, body } = dress(parse(text), form); let md = ''; const grid = b => '\n\n' + b.rows.map((r, i) => `| ${r.map(flat).join(' | ')} |` + (i ? '' : `\n|${' --- |'.repeat(r.length)}`)).join('\n');
+      for (const b of body) md += b.t == 'table' ? grid(b) : b.t == 'h1' ? '\n\n# ' + flat(b.text) : b.t == 'add' ? (b.sign ? '\n\n붙임  ' : '\n') + flat(b.text) : '\n\n' + (b.t == 'no' ? (b.sign == '-' ? '\\-' : b.sign) + ' ' + flat(b.text) : b.t == 'li' ? (b.deep ? '  - ' : '- ') + flat(b.text) : b.t == 'sub' ? `– ${flat(b.text)} –` : b.t == 'ps' ? '※ ' + flat(b.text) : flat(b.text)); // the number is written as it stands, so 한글 gets the same one
+      return window.code.zip([[name + '.hwpx', new Uint8Array(await make(md.trim(), { gongmun: form == PRESS ? { preset: '보도자료', totalRow: 'keep' } : { preset: '기안문', endMark: false, totalRow: 'keep', ...(form == DRAFT ? { docHead: { to: head.to, title: head.title || name } } : {}) } }))]]);
+    }
     const make = await load(), md = parse(text).map(b => b.t == 'table' ? '\n' + b.rows.map((r, i) => `| ${r.map(flat).join(' | ')} |` + (i ? '' : `\n|${' --- |'.repeat(r.length)}`)).join('\n') + '\n' : b.t == 'h1' ? `# ${flat(b.text)}\n` : b.t == 'h2' ? `\n## ${flat(b.text)}\n` : b.t == 'li' ? `${b.deep ? '  ' : ''}- ${flat(b.text)}` : `\n${flat(b.text)}\n`).join('\n');
     return window.code.zip([[name + '.hwpx', new Uint8Array(await make(md, form == '업무보고' ? { gongmun: { preset: '보고서', totalRow: 'keep' } } : {}))]]);
   }
@@ -165,5 +204,5 @@ window.papers = (() => {
     try { const data = kind == '엑셀' ? xlsx(body) : kind == 'PDF' ? await pdf(body, name, form) : await hwpx(body, name, form); await saver.save({ filename: name + { 엑셀: '.xlsx', PDF: '.pdf', 한글: '.zip' }[kind], data }); return kind == '한글' ? '받았어요. 압축을 풀면 한글 파일이 있어요.' : '받았어요.'; }
     catch (e) { return e?.code == 'declined' ? '' : WHY[e?.code] ?? '파일을 만들지 못했어요. 다시 눌러 주세요.'; }
   }
-  return { split, parse, sums, check, view, xlsx, pdf, hwpx, save, canSave: () => !!saver, hasTable: t => parse(t).some(b => b.t == 'table') };
+  return { split, plain, own3, parse, sums, check, view, xlsx, pdf, hwpx, save, canSave: () => !!saver, hasTable: t => parse(t).some(b => b.t == 'table') };
 })();
