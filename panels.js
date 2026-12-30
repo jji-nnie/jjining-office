@@ -692,14 +692,14 @@
     };
   }
 
-  // ---- 비서 관리 : prepaid money, sentences to carry, and a way to the skills
+  // ---- 인사 : prepaid money, sentences to carry, and a way to the skills
   function careTab(box) {
     const C = window.care, hand = el('div', { hidden: true }), card = el('div'), usd = el('input', { type: 'text', inputMode: 'decimal', id: 'bill-left', placeholder: '예 : 7.50', maxLength: 9, autocomplete: 'off' }), when = el('input', { type: 'date', id: 'bill-date', value: date(), max: date() }), put = el('input', { type: 'text', inputMode: 'decimal', id: 'bill-usd', placeholder: '예 : 10', maxLength: 9, autocomplete: 'off' }), low = el('input', { type: 'text', inputMode: 'decimal', id: 'bill-low', maxLength: 6, autocomplete: 'off' }), told = small(), lots = el('ul'), skills = btn('', () => open('skill'), 'btn wide'); told.role = 'status';
     const num = i => { const n = parseFloat(i.value.replace(/[$,\s달러]/g, '')); return Number.isFinite(n) && n >= 0 && n < 1e5 ? Math.round(n * 100) / 100 : null; };
     const ask = btn('저장', () => { const n = num(usd); if (n == null) { told.textContent = '남은 돈을 숫자로 적어 주세요.'; return usd.focus(); } if (C.save({ checks: [...C.bill().checks, { at: Date.now(), usd: n }].slice(-12) })) { usd.value = ''; told.textContent = '남은 돈을 적어 뒀어요.'; } }, 'btn hot'), add = btn('추가', () => { const n = num(put); if (!n) { told.textContent = '충전한 금액을 숫자로 적어 주세요.'; return put.focus(); } if (!/^\d{4}-\d\d-\d\d$/.test(when.value) || when.value > date()) { told.textContent = '충전한 날을 골라 주세요.'; return when.focus(); } if (C.save({ charges: [...C.bill().charges, { id: Date.now().toString(36), at: Date.now(), date: when.value, usd: n }] })) { put.value = ''; told.textContent = '충전한 돈을 적어 뒀어요. 남은 돈도 적어 두면 부족할 때 알려 줄 수 있어요.'; } }, 'btn hot');
     low.onchange = () => { const n = num(low); if (n != null) C.save({ low: n }); live.draw(); };
     box.append(hand, el('h3', { textContent: '챗GPT 충전금' }), card, told, el('div', { className: 'two' }, el('label', {}, '지금 남은 돈 (달러)', usd), ask), small('오피스는 진짜 잔액을 볼 수 없어요. ', link('https://platform.openai.com/settings/organization/billing/overview', 'OpenAI 결제 화면'), '에 보이는 숫자를 적어 주세요.'),
-      el('details', { className: 'mine', open: !C.bill().charges.length }, el('summary', { textContent: '충전 기록과 알림 기준' }), el('div', { className: 'two' }, el('label', {}, '충전한 날', when), el('label', {}, '금액 (달러)', put), add), lots, el('div', { className: 'two' }, el('label', {}, '이만큼 남으면 부족하다고 알리기 (달러)', low)), small('충전한 돈은 산 날부터 1년 뒤에 없어져요. 30일 전부터 1층 벽에 표시해요. ', link('https://help.openai.com/en/articles/8264778', 'OpenAI 안내'))), el('h3', { textContent: '내 스킬' }), skills);
+      el('details', { className: 'mine', open: !C.bill().charges.length }, el('summary', { textContent: '충전 기록과 알림 기준' }), el('div', { className: 'two' }, el('label', {}, '충전한 날', when), el('label', {}, '금액 (달러)', put), add), lots, el('div', { className: 'two' }, el('label', {}, '이만큼 남으면 부족하다고 알리기 (달러)', low)), small('충전한 돈은 산 날부터 1년 뒤에 없어져요. 30일 전부터 AI 회의 버튼에 !로 표시해요. ', link('https://help.openai.com/en/articles/8264778', 'OpenAI 안내'))), el('h3', { textContent: '내 스킬' }), skills);
     return why => {
       if (why == 'text') return; const m = C.money(), n = C.news(), can = store.can('home'), j = G.all().find(x => handsOfTeam(x).length), mt = M.latest(); handCard(hand, [...(mt && Date.now() - mt.at < 7 * 864e5 ? handsOf(mt) : []), ...handsOfTeam(j)]); for (const x of [usd, when, put, low, ask, add]) x.disabled = !can;
       const next = m.lots.find(c => c.days >= 0); card.className = 'bill ' + (n?.kind ?? ''); card.replaceChildren(...(!can ? [el('p', { className: 'empty', textContent: waitText('home') })] : [...(n ? [el('b', { textContent: n.text })] : []), el('strong', { textContent: m.left == null ? '남은 돈 : 아직 몰라요' : `남은 돈 : ${m.sure ? '' : '약 '}$${m.left.toFixed(2)}` }), ...(m.at ? [small(`${at(m.at)}에 ${m.est ? '클로드가 답한 횟수와 OpenAI 가격표로 어림한 숫자' : '확인한 숫자'}${m.since ? `에서 그 뒤의 답 ${m.since}번을 어림해서 뺐어요.${m.known ? '' : ' 한 번에 0.001달러로 넉넉히 잡았어요.'}` : '예요.'}${m.est ? ' 진짜 잔액은 OpenAI 결제 화면에서 볼 수 있어요.' : ''}`)] : []), ...(m.more != null ? [small(`지금까지 쓴 만큼이면 약 ${m.more}번 더 답할 수 있어요.`)] : []), ...(next ? [small(`가장 먼저 끝나는 충전금 : $${next.usd}, ${date(next.end).replace(/-/g, '.')} (${next.days}일 남음)`)] : [])]));
@@ -892,7 +892,7 @@
       const f = pick.files[0]; if (!f || busy) return; lockAll(true); info.textContent = '파일을 살펴보는 중이에요…'; let p = null;
       try { if (f.size > 100e6) throw '파일이 너무 커요. 백업 파일이 맞는지 봐 주세요.'; p = await B.plan(B.read(await f.text())); info.textContent = ''; } catch (e) { info.textContent = (why(e) || '파일을 읽지 못했어요.') + ' 오피스는 그대로예요.'; } lockAll(false); if (p) ask(p);
     };
-    box.append(el('h3', { textContent: '전체 백업 내려받기' }), small('할 일, 일정, 메모, 독서, 공부 시간, 목표 나무, 연가·복무 이력과 학습, 초과근무, AI챔피언(로드맵·프로젝트 카드), 언어(루틴·표현장), 운동(바레·러닝), 회의록, 맡긴 일, 함께 만들기, 내 스킬, 비서 관리, 고친 경기와 이 기기에만 있는 이름, 전화번호, 가릴 말을 파일 하나에 담아요.'),
+    box.append(el('h3', { textContent: '전체 백업 내려받기' }), small('할 일, 일정, 메모, 독서, 공부 시간, 목표 나무, 연가·복무 이력과 학습, 초과근무, AI챔피언(로드맵·프로젝트 카드), 언어(루틴·표현장), 운동(바레·러닝), 회의록, 맡긴 일, 함께 만들기, 내 스킬, 인사, 고친 경기와 이 기기에만 있는 이름, 전화번호, 가릴 말을 파일 하나에 담아요.'),
       el('label', { className: 'pk' }, skipMine, el('span', { textContent: '가림 목록(people/words) 제외하고 백업' })),
       el('p', { className: 'warnbox', textContent: '기본 백업 파일에는 이름과 전화번호가 그대로 적혀 있어요. 다른 사람이나 AI에게 보내지 말고 안전한 곳에 두세요.' }), save, info, el('h3', { textContent: '백업 파일 불러오기' }), small('파일을 고르면 무엇이 바뀌는지 먼저 보여 줘요. 누르기 전에는 아무것도 바뀌지 않아요. 파일은 이 화면에서만 읽고, AI나 노션으로 보내지 않아요.'), load, pick);
     return () => { if (busy) return; lockAll(false); if (waitAll()) info.textContent = waitAll(); else if (B.broken()) info.textContent = '지난번 불러오기가 끝나지 않았어요. 같은 백업 파일을 한 번 더 불러와 주세요.'; else if (info.dataset.w) info.textContent = ''; info.dataset.w = waitAll() ? '1' : ''; };
@@ -959,7 +959,7 @@
     }],
     team: ['함께 만들기', ['team', 'home', 'meeting'], crew],
     backup: ['전체 백업', ['home'], backupTab],
-    care: ['비서 관리', ['home', 'meeting', 'meetings', 'jobs', 'team', 'skills'], careTab],
+    care: ['인사', ['home', 'meeting', 'meetings', 'jobs', 'team', 'skills'], careTab],
     log: ['회의록', ['meetings', 'meeting'], box => {
       const info = el('p', { className: 'empty', role: 'status' }), w = el('div'), seen = () => M.all().find(x => x.id == S.view), pen = editor(), wipeLog = wipe(seen, () => { S.view = ''; live.draw(); }, btn('주제 고치기', () => { const m = seen(); if (m) pen.open(m, 't1'); })); box.append(info, pen, w);
       return why => {
@@ -1521,6 +1521,8 @@
   M.on(why => { if (why != 'text') header(); if (sheet.open && live?.deps.includes('meeting')) live.draw(why); });
   const close = () => { saveMemo(); sheet.close(); }; $('close').onclick = close; sheet.addEventListener('close', () => { saveMemo(); document.body.append(toast, bell, $('guard')); $('guard').hidden = true; }); sheet.onclick = e => { if (e.target == sheet && e.clientY < sheet.getBoundingClientRect().top) close(); };
   for (const [k, [name, color, tabs, svg]] of Object.entries(ROOMS)) if (svg) { const b = el('button', { type: 'button', id: 'go-' + k, innerHTML: svg }); b.append(name); b.style.setProperty('--b', color); b.onclick = () => window.office?.visit(tabs[0]) ?? open(tabs[0]); $('nav').append(b); }
+  // money that runs out is told by a small mark on the AI 회의 button, not by a sign in the picture
+  const alarm = () => { const n = window.care.news(), b = $('go-meet'); if (!b) return; let e = b.querySelector('.badge'); if (!n) return e?.remove(); if (!e) b.append(e = el('span', { className: 'badge', textContent: '!' })); e.ariaLabel = e.title = n.text; }; alarm(); store.on(n => { if (['home', 'meetings', 'jobs', 'team', 'status'].includes(n)) alarm(); }); setInterval(alarm, 6e5);
   $('keep').onclick = () => open('backup');
   const qForm = $('quick-search'), qInput = $('quick-q');
   if (qForm && qInput) {

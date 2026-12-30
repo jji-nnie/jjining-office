@@ -15,8 +15,6 @@
   // each assistant is a link to its own app or site. The table below them still opens the meeting
   FRIENDS.forEach(([k, n], i) => { const a = document.createElement('a'); Object.assign(a, { className: 'home', href: window.facts.HOMES[k], target: '_blank', rel: 'noopener', title: n + ' 열기', ariaLabel: n + ' 열기', draggable: false }); a.style.cssText = `left:${(158 + i * 36) / W * 100}%;top:${232 / H * 100}%;width:${36 / W * 100}%;height:${37 / H * 100}%`; a.onclick = e => { e.stopPropagation(); if (moved) e.preventDefault(); }; stage.append(a); });
   put('board', '회의 주제', 248, 201.5);
-  const care = document.createElement('button'); care.type = 'button'; care.className = 'care'; care.style.cssText = `left:${174 / W * 100}%;top:${201.5 / H * 100}%`; care.onclick = e => { e.stopPropagation(); if (moved) return; window.panels.open('care'); }; stage.append(care);
-  const careSign = () => { const n = window.care.news(); care.className = 'care ' + (n?.kind ?? ''); care.textContent = n?.short ?? '비서 관리'; care.ariaLabel = '비서 관리' + (n ? ' : ' + n.text : ''); }; careSign(); window.store.on(n => { if (['home', 'meetings', 'jobs', 'team', 'status'].includes(n)) careSign(); }); setInterval(careSign, 6e5);
   const bubble = { claude: put('say', '', 180, 221), gemini: put('say', '', 206, 221), gpt: put('say', '', 228, 221), bird: put('say', '', 288, 221), pickle: put('say', '', 296, 221) }; for (const e of Object.values(bubble)) e.hidden = true;
   // what the meeting room shows right now : called by meeting.js
   window.scene = { say(who, text) { bubble[who].textContent = text; bubble[who].hidden = !text; }, board(text) { stage.querySelector('.board').textContent = text || '회의 주제'; } };

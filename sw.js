@@ -1,5 +1,5 @@
 // 찌닝 오피스 PWA 서비스워커 : 업데이트 캐시 안전 처리 (HTML/JS/CSS Network-First, API/인증 캐시 제외)
-const CACHE_NAME = 'jjining-office-v2027-3';
+const CACHE_NAME = 'jjining-office-v2027-4';
 const APP_SHELL = [
   './',
   './index.html',

@@ -63,7 +63,16 @@ window.overtimeTracker = (() => {
     return detectDayType(dateStr);
   }
 
-  function entryRawParts(r) {
+  function resolveWork(r, fallbackWork) {
+    const explicit = normWork(r?.work);
+    if (explicit) return explicit;
+    const fb = normWork(fallbackWork);
+    if (fb) return fb;
+    const flex = load().flex;
+    return normWork(`${flex.start}~${flex.end}`) || '09:00~18:00';
+  }
+
+  function entryRawParts(r, fallbackWork) {
     const s = parseTime(r?.start);
     let e = parseTime(r?.end);
     if (s == null || e == null) return { early: 0, late: 0, raw: 0, same: 0 };
@@ -75,10 +84,7 @@ window.overtimeTracker = (() => {
       const net = Math.max(0, (e - s) - brk);
       return { early: 0, late: net, raw: net, same: 0 };
     }
-    const wk = normWork(r.work);
-    if (!wk) {
-      return { early: 0, late: e - s, raw: e - s, same: 0 };
-    }
+    const wk = resolveWork(r, fallbackWork);
     const [a, b] = wk.split('~').map(parseTime);
     const early = Math.max(0, Math.min(e, a) - s);
     const late = Math.max(0, e - Math.max(s, b));
@@ -86,8 +92,8 @@ window.overtimeTracker = (() => {
     return { early, late, raw, same: Math.max(0, (e - s) - early - late) };
   }
 
-  // 단건 계산 (Claude count 호환 포함)
-  function count(r) {
+  // 단건 계산 (평일: 정규근무 제외 후 조기출근 1시간 이상 + 퇴근 후 합산 - 1시간 공제 / 주말·공휴일: 휴게분만 공제 후 전체 인정)
+  function count(r, fallbackWork) {
     const s = parseTime(r?.start);
     let e = parseTime(r?.end);
     if (s == null || e == null) return { raw: 0, got: 0, same: 0, early: 0 };
@@ -97,9 +103,9 @@ window.overtimeTracker = (() => {
     if (dt !== 'weekday') {
       const brk = Number.isFinite(+r.breakMin) ? Math.max(0, Math.round(+r.breakMin)) : 0;
       const net = Math.max(0, (e - s) - brk);
-      return { raw: net, same: 0, early: 0, got: net < 60 ? 0 : net };
+      return { raw: net, same: 0, early: 0, got: net };
     }
-    const p = entryRawParts({ ...r, start: hhmm(s), end: hhmm(e), dayType: dt });
+    const p = entryRawParts({ ...r, start: hhmm(s), end: hhmm(e), dayType: dt }, fallbackWork);
     return { raw: p.raw, same: p.same, early: p.early, got: Math.max(0, p.raw - 60) };
   }
 
@@ -108,9 +114,13 @@ window.overtimeTracker = (() => {
     return count({ dayType, start, end, breakMin, work }).got;
   }
 
-  // 일자별 다건 합산: 평일은 조기출근(합산 1시간 이상 시 인정)+야근 합산 후 1시간(60분) 1회 공제, 주말/휴일은 휴게 공제 합산(1시간 미만 제외)
-  function calcDayMinutes(entries) {
+  // 일자별 다건 합산:
+  // - 평일: 각 기록에서 정규근무(기록별 work 또는 유연근무 flex, 기본 09:00~18:00)와 겹치는 구간을 제외하고,
+  //         조기출근(합산 1시간 이상 시 인정) + 퇴근 후 시간을 합산한 뒤 하루 총합에서 1시간(60분) 1회 공제
+  // - 주말·공휴일: 정규근무 제외 없이 휴게분만 빼고 전체 인정
+  function calcDayMinutes(entries, fallbackWork) {
     let weekdayEarly = 0, weekdayLate = 0, offNet = 0;
+    const defaultWork = normWork(fallbackWork) || (() => { const f = load().flex; return normWork(`${f.start}~${f.end}`) || '09:00~18:00'; })();
     for (const r of (Array.isArray(entries) ? entries : [])) {
       const s = parseTime(r?.start);
       let e = parseTime(r?.end);
@@ -122,20 +132,15 @@ window.overtimeTracker = (() => {
         const brk = Number.isFinite(+r.breakMin) ? Math.max(0, Math.round(+r.breakMin)) : 0;
         offNet += Math.max(0, (e - s) - brk);
       } else {
-        const wk = normWork(r.work);
-        if (!wk) {
-          weekdayLate += (e - s);
-        } else {
-          const [a, b] = wk.split('~').map(parseTime);
-          weekdayEarly += Math.max(0, Math.min(e, a) - s);
-          weekdayLate += Math.max(0, e - Math.max(s, b));
-        }
+        const wk = normWork(r.work) || defaultWork;
+        const [a, b] = wk.split('~').map(parseTime);
+        weekdayEarly += Math.max(0, Math.min(e, a) - s);
+        weekdayLate += Math.max(0, e - Math.max(s, b));
       }
     }
     const weekdayRaw = (weekdayEarly < 60 ? 0 : weekdayEarly) + weekdayLate;
     const weekdayNet = weekdayRaw > 0 ? Math.max(0, weekdayRaw - 60) : 0;
-    const offRecognized = offNet < 60 ? 0 : offNet;
-    return weekdayNet + offRecognized;
+    return weekdayNet + offNet;
   }
 
   function formatMinutes(min) {
@@ -438,21 +443,24 @@ window.overtimeTracker = (() => {
     return { added, overwritten, skipped, invalid, total: added + overwritten };
   }
 
-  function daySummary(dateStr, entries) {
-    const list = Array.isArray(entries) ? entries : (load().logs[normDate(dateStr)] ?? []);
+  function daySummary(dateStr, entries, fallbackWork) {
+    const cur = Array.isArray(entries) && fallbackWork ? null : load();
+    const list = Array.isArray(entries) ? entries : (cur.logs[normDate(dateStr)] ?? []);
+    const fb = fallbackWork || `${cur.flex.start}~${cur.flex.end}`;
     const rawMin = list.reduce((a, r) => a + r.rawMin, 0);
-    const recognizedMin = calcDayMinutes(list);
+    const recognizedMin = calcDayMinutes(list, fb);
     const dayType = list[0]?.dayType ?? detectDayType(dateStr);
     return { date: normDate(dateStr), entries: list, count: list.length, rawMin, recognizedMin, dayType };
   }
 
   function monthSummary(ym) {
     const cur = load();
+    const fb = `${cur.flex.start}~${cur.flex.end}`;
     const target = /^\d{4}-\d{2}$/.test(ym ?? '') ? ym : (() => { const d = new Date(); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`; })();
     const days = Object.entries(cur.logs)
       .filter(([d, list]) => d.startsWith(target) && list.length)
       .sort(([a], [b]) => b.localeCompare(a))
-      .map(([d, list]) => daySummary(d, list));
+      .map(([d, list]) => daySummary(d, list, fb));
     const items = days.flatMap(d => d.entries);
     const totalMin = days.reduce((acc, d) => acc + d.recognizedMin, 0);
     const cappedTotalMin = Math.min(totalMin, MONTHLY_LIMIT_MIN);
