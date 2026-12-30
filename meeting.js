@@ -98,7 +98,8 @@ window.meeting = (() => {
       if (!sample) throw { code: 'not_granted' }; const out = await sample(`${system}\n\n${prompt}`, { signal, ...(extra.tools ? {} : { cache: false }), modelTier: 'default', onText: ({ text }) => onText(text), ...extra }), text = out.text.trim(); if (!text) throw { code: 'empty' }; return { text: text + (out.truncated ? '\n(글이 길어서 여기까지만 왔어요.)' : ''), sources: out.sources ?? [] };
     } catch (e) { if (GONE.includes(e?.code)) { S.claude = 'no'; tell(); } throw { told: GONE.includes(e?.code) ? '클로드를 쓸 수 없어요. claude.ai 에서 열고, 물어보면 허용을 눌러 주세요.' : e?.code == 'rate_limited' ? '지금은 클로드 사용량이 다 찼어요. 잠시 뒤에 다시 시켜 주세요.' : undefined }; }
   }
-  const canSearch = async () => { try { return !!(await sample.limits()).webSearch; } catch { return false; } };
+  const canSearch = async () => { try { return !!(await sample?.limits?.())?.webSearch; } catch { return false; } };
+  const canSee = async () => { try { return !!(await sample?.limits?.())?.images; } catch { return false; } };
   // is the law connector really answering? One article is read from it. Resolves '' when it is fine, or the reason in words 찌닝 can read
   async function checkLaw(signal) {
     const ctrl = new AbortController(), end = () => ctrl.abort(), late = setTimeout(end, 40000); signal.addEventListener('abort', end);
@@ -275,5 +276,5 @@ window.meeting = (() => {
   (async () => { try { sample = await window.claude?.use?.('sample') ?? null; } catch { /* stays off */ } S.claude = sample ? 'on' : 'no'; tell(); })();
   (async () => { try { mcp = await window.claude?.use?.('mcp') ?? null; link = mcp; const l = mcp && await mcp.listTools().catch(() => null); if (l?.servers.some(s => s.server == RELAY)) relay = mcp; if (l?.servers.some(s => s.server == LAW && !s.error)) law = mcp; if (l && !l.servers.some(s => s.server == 'Notion')) mcp = null; } catch { mcp = null; } S.gemini = relay ? 'on' : 'no'; S.gpt = relay ? store.can('meetings') && all().some(m => m.turns.some(t => t.who == 'gpt')) ? 'on' : 'maybe' : 'no'; S.notion = mcp ? 'on' : 'no'; follow(); tell(); catchUp(); })();
   const leave = id => { if (S.run?.id == id) S.run.stop(); else if (S.busy?.id == id) S.busy.stop(); S.error = S.note = ''; }; // 찌닝 deletes this meeting : nobody goes on talking about it
-  return { S, leave, revise, words: mine, drop, back, alone: m => !!m.page || !old(m), URL, PAGE, urlOf, nameOf, NAME, HINT, solo, think, canSearch, checkLaw, articled, law: askLaw, put, follow, on: f => ears.push(f), all, latest, rounds, turn, mark, waiting, missing, start, more, sum, plan, ROUNDS, record, look, show, openDoor, doorOf, outside, isWriting: () => writing, test: { safe, section, compose } };
+  return { S, leave, revise, words: mine, drop, back, alone: m => !!m.page || !old(m), URL, PAGE, urlOf, nameOf, NAME, HINT, solo, think, canSearch, canSee, checkLaw, articled, law: askLaw, put, follow, on: f => ears.push(f), all, latest, rounds, turn, mark, waiting, missing, start, more, sum, plan, ROUNDS, record, look, show, openDoor, doorOf, outside, isWriting: () => writing, test: { safe, section, compose } };
 })();

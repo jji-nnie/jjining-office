@@ -97,6 +97,10 @@ window.aiGuard = (() => {
   function detectLevel(text, explicitLevel) {
     if (LEVELS.includes(explicitLevel)) return explicitLevel;
     const raw = String(text ?? '');
+    if (window.shield?.secret) {
+      if (window.shield.secret(raw).length > 0) return 'secret';
+      return loadCfg().level;
+    }
     for (const kw of DEFAULT_SECRET_WORDS) {
       if (looseWord(kw).test(raw)) return 'secret';
     }

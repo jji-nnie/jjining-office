@@ -1,8 +1,11 @@
-// 초과근무·유연근무 계산 및 하루 다건 기록 관리 (2026-10-01 시행 기준: 1일 4시간 상한 없음, 평일 1시간 공제, 월 57시간 한도)
+// 초과근무·유연근무 계산 및 하루 다건 기록 관리
+// 지방공무원 수당 등에 관한 규정 제15조 (시행 2026-10-01): 1일 4시간 상한 없음, 평일 1시간 공제(조기출근 1시간 이상 합산), 토요일·공휴일 1시간 미만 제외, 월 57시간 한도
+// 유연근무(flex) 과거 기록별 work 보존, 새벽 05:00 이전 익일 처리, 여러 줄 일괄 입력(parse / parseScheduleText) 및 하루 다건 기록 통합
 window.overtimeTracker = (() => {
   const KEY = 'office-overtime';
   const MONTHLY_LIMIT_HOURS = 57;
   const MONTHLY_LIMIT_MIN = MONTHLY_LIMIT_HOURS * 60;
+  const TYPES = ['평일', '토요일', '공휴일'];
   const DEF = () => ({ goalHours: 40, flex: { start: '09:00', end: '18:00', breakMin: 60 }, logs: {} });
   const ears = [];
   const tell = () => ears.forEach(f => { try { f(); } catch {} });
@@ -10,62 +13,129 @@ window.overtimeTracker = (() => {
   const pad2 = n => String(n).padStart(2, '0');
   const uid = () => 'ot_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const parseTime = s => {
-    const m = /^(\d{1,2}):(\d{2})$/.exec(String(s ?? '').trim());
+    const m = /^(\d{1,2}):([0-5]\d)$/.exec(String(s ?? '').trim());
     if (!m) return null;
     const h = +m[1], mi = +m[2];
     if (h < 0 || h > 29 || mi < 0 || mi > 59) return null;
     return h * 60 + mi;
   };
+  const hhmm = n => `${pad2(Math.floor(n / 60))}:${pad2(n % 60)}`;
   const normTime = s => {
     const m = parseTime(s);
-    return m == null ? '' : `${pad2(Math.floor(m / 60))}:${pad2(m % 60)}`;
+    return m == null ? '' : hhmm(m);
+  };
+  const formatClock = t => {
+    const n = parseTime(t);
+    if (n == null) return String(t ?? '');
+    return n >= 1440 ? `다음 날 ${pad2(Math.floor(n / 60) - 24)}:${pad2(n % 60)}` : hhmm(n);
   };
   const normDate = s => {
-    const m = /^(\d{4})[-./](\d{1,2})[-./](\d{1,2})$/.exec(String(s ?? '').trim());
+    const m = /^(\d{4})[-./]\s?(\d{1,2})[-./]\s?(\d{1,2})\.?$/.exec(String(s ?? '').trim());
     if (!m) return '';
     const y = +m[1], mo = +m[2], d = +m[3], dt = new Date(y, mo - 1, d);
     if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) return '';
     return `${y}-${pad2(mo)}-${pad2(d)}`;
   };
+  const normWork = w => {
+    const parts = String(w ?? '').split(/[~\-–]/).map(s => normTime(s));
+    if (parts.length !== 2 || !parts[0] || !parts[1]) return '';
+    return parseTime(parts[1]) > parseTime(parts[0]) ? `${parts[0]}~${parts[1]}` : '';
+  };
+
+  function typeOf(day) {
+    const d = normDate(day);
+    if (!d) return '평일';
+    const [y, mo, dd] = d.split('-').map(Number);
+    const w = new Date(y, mo - 1, dd).getDay();
+    return (!w || window.facts?.HOLIDAYS?.[d]) ? '공휴일' : w === 6 ? '토요일' : '평일';
+  }
 
   function detectDayType(dateStr) {
-    const d = normDate(dateStr);
-    if (!d) return 'weekday';
-    if (window.facts?.HOLIDAYS?.[d]) return 'holiday';
-    const [y, mo, day] = d.split('-').map(Number);
-    const w = new Date(y, mo - 1, day).getDay();
-    return (w === 0 || w === 6) ? 'weekend' : 'weekday';
+    const ko = typeOf(dateStr);
+    return ko === '공휴일' ? 'holiday' : ko === '토요일' ? 'weekend' : 'weekday';
   }
 
-  // 단건 계산: 평일 (퇴근 - 출근) - 60분 공제, 주말/휴일 기산시각 없이 (퇴근 - 출근) - 휴게(분)
-  // 2026-10-01 시행 기준: 1일 4시간 상한 없음
-  function calcMinutes({ dayType = 'weekday', start, end, breakMin = 0 }) {
-    const s = parseTime(start), e = parseTime(end);
-    if (s == null || e == null || e <= s) return 0;
-    const span = e - s;
-    if (dayType === 'holiday' || dayType === 'weekend') {
-      const brk = Number.isFinite(+breakMin) ? Math.max(0, Math.round(+breakMin)) : 0;
-      return Math.max(0, span - brk);
+  function normDayType(val, dateStr) {
+    const v = String(val ?? '').trim().toLowerCase();
+    if (v === 'weekday' || v === '평일') return 'weekday';
+    if (v === 'weekend' || v === '토요일' || v === '주말') return 'weekend';
+    if (v === 'holiday' || v === '공휴일' || v === '휴일') return 'holiday';
+    return detectDayType(dateStr);
+  }
+
+  function entryRawParts(r) {
+    const s = parseTime(r?.start);
+    let e = parseTime(r?.end);
+    if (s == null || e == null) return { early: 0, late: 0, raw: 0, same: 0 };
+    if (e <= s && e <= 300) e += 1440;
+    if (e <= s) return { early: 0, late: 0, raw: 0, same: 0 };
+    const dt = normDayType(r.dayType ?? r.type, r.date ?? r.day);
+    if (dt !== 'weekday') {
+      const brk = Number.isFinite(+r.breakMin) ? Math.max(0, Math.round(+r.breakMin)) : 0;
+      const net = Math.max(0, (e - s) - brk);
+      return { early: 0, late: net, raw: net, same: 0 };
     }
-    return Math.max(0, span - 60);
+    const wk = normWork(r.work);
+    if (!wk) {
+      return { early: 0, late: e - s, raw: e - s, same: 0 };
+    }
+    const [a, b] = wk.split('~').map(parseTime);
+    const early = Math.max(0, Math.min(e, a) - s);
+    const late = Math.max(0, e - Math.max(s, b));
+    const raw = (early < 60 ? 0 : early) + late;
+    return { early, late, raw, same: Math.max(0, (e - s) - early - late) };
   }
 
-  // 일자별 다건 합산: 평일 건들은 하루 합산 후 1시간(60분) 1회 공제, 주말/휴일 건들은 기산시각 없이 각 (퇴근 - 출근) - 휴게(분) 합산
+  // 단건 계산 (Claude count 호환 포함)
+  function count(r) {
+    const s = parseTime(r?.start);
+    let e = parseTime(r?.end);
+    if (s == null || e == null) return { raw: 0, got: 0, same: 0, early: 0 };
+    if (e <= s && e <= 300) e += 1440;
+    if (e <= s) return { raw: 0, got: 0, same: 0, early: 0 };
+    const dt = normDayType(r.dayType ?? r.type, r.date ?? r.day);
+    if (dt !== 'weekday') {
+      const brk = Number.isFinite(+r.breakMin) ? Math.max(0, Math.round(+r.breakMin)) : 0;
+      const net = Math.max(0, (e - s) - brk);
+      return { raw: net, same: 0, early: 0, got: net < 60 ? 0 : net };
+    }
+    const p = entryRawParts({ ...r, start: hhmm(s), end: hhmm(e), dayType: dt });
+    return { raw: p.raw, same: p.same, early: p.early, got: Math.max(0, p.raw - 60) };
+  }
+
+  // 단건 계산 (기존 main API 호환)
+  function calcMinutes({ dayType = 'weekday', start, end, breakMin = 0, work = '' }) {
+    return count({ dayType, start, end, breakMin, work }).got;
+  }
+
+  // 일자별 다건 합산: 평일은 조기출근(합산 1시간 이상 시 인정)+야근 합산 후 1시간(60분) 1회 공제, 주말/휴일은 휴게 공제 합산(1시간 미만 제외)
   function calcDayMinutes(entries) {
-    let weekdayRaw = 0, offNet = 0;
+    let weekdayEarly = 0, weekdayLate = 0, offNet = 0;
     for (const r of (Array.isArray(entries) ? entries : [])) {
-      const s = parseTime(r.start), e = parseTime(r.end);
-      if (s == null || e == null || e <= s) continue;
-      const span = e - s;
-      if (r.dayType === 'holiday' || r.dayType === 'weekend') {
+      const s = parseTime(r?.start);
+      let e = parseTime(r?.end);
+      if (s == null || e == null) continue;
+      if (e <= s && e <= 300) e += 1440;
+      if (e <= s) continue;
+      const dt = normDayType(r.dayType ?? r.type, r.date ?? r.day);
+      if (dt !== 'weekday') {
         const brk = Number.isFinite(+r.breakMin) ? Math.max(0, Math.round(+r.breakMin)) : 0;
-        offNet += Math.max(0, span - brk);
+        offNet += Math.max(0, (e - s) - brk);
       } else {
-        weekdayRaw += span;
+        const wk = normWork(r.work);
+        if (!wk) {
+          weekdayLate += (e - s);
+        } else {
+          const [a, b] = wk.split('~').map(parseTime);
+          weekdayEarly += Math.max(0, Math.min(e, a) - s);
+          weekdayLate += Math.max(0, e - Math.max(s, b));
+        }
       }
     }
+    const weekdayRaw = (weekdayEarly < 60 ? 0 : weekdayEarly) + weekdayLate;
     const weekdayNet = weekdayRaw > 0 ? Math.max(0, weekdayRaw - 60) : 0;
-    return weekdayNet + offNet;
+    const offRecognized = offNet < 60 ? 0 : offNet;
+    return weekdayNet + offRecognized;
   }
 
   function formatMinutes(min) {
@@ -76,14 +146,24 @@ window.overtimeTracker = (() => {
     return `${m}분`;
   }
 
-  function normalizeEntry(v, fallbackDate, idx = 0) {
+  const span = n => {
+    const v = Math.max(0, Math.round(n || 0)), h = Math.floor(v / 60), m = v % 60;
+    return [h || !m ? h + '시간' : '', m ? m + '분' : ''].filter(Boolean).join(' ');
+  };
+
+  function normalizeEntry(v, fallbackDate, idx = 0, defaultWork = '') {
     if (!v || typeof v !== 'object') return null;
-    const date = normDate(v.date || fallbackDate);
-    const start = normTime(v.start), end = normTime(v.end);
-    if (!date || !start || !end || parseTime(end) <= parseTime(start)) return null;
-    const dayType = ['weekday', 'weekend', 'holiday'].includes(v.dayType) ? v.dayType : detectDayType(date);
+    const date = normDate(v.date || v.day || fallbackDate);
+    const s = parseTime(v.start);
+    let e = parseTime(v.end);
+    if (!date || s == null || e == null) return null;
+    if (e <= s && e <= 300) e += 1440;
+    if (e <= s) return null;
+    const start = hhmm(s), end = hhmm(e);
+    const dayType = normDayType(v.dayType ?? v.type, date);
     const breakMin = Number.isFinite(+v.breakMin) && +v.breakMin >= 0 ? Math.round(+v.breakMin) : 0;
-    const rawMin = parseTime(end) - parseTime(start);
+    const work = dayType === 'weekday' ? (normWork(v.work) || normWork(defaultWork)) : '';
+    const rawMin = e - s;
     const id = typeof v.id === 'string' && v.id.trim() ? v.id.trim() : `legacy_${date}_${idx}`;
     return {
       id,
@@ -92,12 +172,13 @@ window.overtimeTracker = (() => {
       start,
       end,
       breakMin,
+      ...(work ? { work } : {}),
       rawMin,
-      note: typeof v.note === 'string' ? v.note.trim() : ''
+      note: typeof v.note === 'string' ? v.note.trim().slice(0, 100) : ''
     };
   }
 
-  // 기존 날짜당 1건(객체)과 새 하루 다건(배열) 모두 안전하게 변환
+  // 기존 날짜당 1건(객체, Claude 형식 포함)과 새 하루 다건(배열) 모두 안전하게 변환
   function normalizeState(raw) {
     const base = DEF();
     if (!raw || typeof raw !== 'object') return base;
@@ -113,14 +194,14 @@ window.overtimeTracker = (() => {
       for (const [k, v] of Object.entries(raw.logs)) {
         const list = Array.isArray(v) ? v : (v && typeof v === 'object' ? [v] : []);
         for (let i = 0; i < list.length; i++) {
-          const item = normalizeEntry(list[i], k, i);
+          const item = normalizeEntry(list[i], k, i, '');
           if (!item) continue;
           (logs[item.date] ??= []).push(item);
         }
       }
     }
     for (const d of Object.keys(logs)) {
-      logs[d].sort((a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end));
+      logs[d].sort((a, b) => (parseTime(a.start) ?? 0) - (parseTime(b.start) ?? 0) || (parseTime(a.end) ?? 0) - (parseTime(b.end) ?? 0));
     }
     return { goalHours, flex, logs };
   }
@@ -142,7 +223,11 @@ window.overtimeTracker = (() => {
   }
 
   function save(next) {
-    const clean = normalizeState(next);
+    const cur = load();
+    const merged = next && typeof next === 'object' && ('logs' in next || 'flex' in next || 'goalHours' in next)
+      ? { ...cur, ...next }
+      : next;
+    const clean = normalizeState(merged);
     writeLocal(clean);
     const st = window.store;
     if (st?.can?.('home')) st.set('home', 'overtime', clean);
@@ -166,10 +251,49 @@ window.overtimeTracker = (() => {
     return save({ ...cur, flex: { start, end, breakMin: brk } });
   }
 
+  function validateWorkOverlap(item) {
+    if (!item || item.dayType !== 'weekday' || !item.work) return '';
+    const [a, b] = item.work.split('~').map(parseTime);
+    const s = parseTime(item.start), e = parseTime(item.end);
+    if (b > a && s >= a && e <= b) {
+      return `${item.work}은 원래 근무시간이에요. 유연근무를 했으면 아래에서 유연근무 시간부터 바꿔 주세요.`;
+    }
+    return '';
+  }
+
+  // Claude entry() 호환: 유효성 검사 + 새벽 05:00 익일 처리 + 해당 날짜 유연근무 work 스냅샷 보존
+  function entry({ day, date, start, end, type, dayType, breakMin = 0, note, work }) {
+    const d = normDate(date || day), s = parseTime(start);
+    let e = parseTime(end);
+    if (!d) return '날짜를 골라 주세요.';
+    if (s == null) return '시작 시간을 골라 주세요.';
+    if (e == null) return '끝난 시간을 골라 주세요.';
+    if (e <= s && e <= 300) e += 1440;
+    if (e <= s) return '끝난 시간이 시작 시간보다 늦어야 해요.';
+    const dt = normDayType(dayType ?? type, d);
+    const flex = load().flex;
+    const ownWork = dt === 'weekday' ? (normWork(work) || `${flex.start}~${flex.end}`) : '';
+    const item = normalizeEntry({
+      id: uid(),
+      date: d,
+      dayType: dt,
+      start: hhmm(s),
+      end: hhmm(e),
+      breakMin,
+      work: ownWork,
+      note
+    }, d);
+    const overlapErr = validateWorkOverlap(item);
+    if (overlapErr) return overlapErr;
+    return { ...item, day: item.date, type: dt === 'weekday' ? '평일' : dt === 'weekend' ? '토요일' : '공휴일' };
+  }
+
   function addEntry(row) {
-    const item = normalizeEntry({ ...row, id: row?.id || uid() }, row?.date);
-    if (!item) return null;
     const cur = load();
+    const dt = normDayType(row?.dayType ?? row?.type, row?.date || row?.day);
+    const defaultWork = dt === 'weekday' ? (normWork(row?.work) || `${cur.flex.start}~${cur.flex.end}`) : '';
+    const item = normalizeEntry({ ...row, id: row?.id || uid() }, row?.date || row?.day, 0, defaultWork);
+    if (!item) return null;
     const logs = { ...cur.logs, [item.date]: [...(cur.logs[item.date] ?? []), item] };
     save({ ...cur, logs });
     return item;
@@ -183,7 +307,9 @@ window.overtimeTracker = (() => {
     if (!Array.isArray(list)) return null;
     const prev = list.find(x => x.id === id);
     if (!prev) return null;
-    const updated = normalizeEntry({ ...prev, ...patch, id }, patch?.date || oldDate);
+    const nextDt = normDayType(patch?.dayType ?? prev.dayType, patch?.date || oldDate);
+    const keepWork = nextDt === 'weekday' ? (normWork(patch?.work) || normWork(prev.work) || `${cur.flex.start}~${cur.flex.end}`) : '';
+    const updated = normalizeEntry({ ...prev, ...patch, id, work: keepWork }, patch?.date || oldDate);
     if (!updated) return null;
     const logs = { ...cur.logs };
     if (updated.date === oldDate) {
@@ -215,36 +341,63 @@ window.overtimeTracker = (() => {
     return true;
   }
 
-  // "YYYY-MM-DD HH:MM~HH:MM 휴게분" 줄바꿈 텍스트 파싱
+  // 통합 여러 줄 파서:
+  // 1) "2027-01-05 18:00~21:00" / "2027-01-05(화) 08:55~21:10 (근무 09:00~18:00) 메모" / "2027-01-09 09:00~14:00 공휴일"
+  // 2) "2026-10-05 18:00~20:30 0 평일 메모" (기존 main 휴게분 형식)
+  // 3) 새벽 05:00 이전 종료 시각 자동 익일(+24h) 처리
   function parseScheduleText(text) {
     const cur = load();
     const rows = [], errors = [];
     const lines = String(text ?? '').split(/\r?\n/);
+    const RE = /^\s*(\d{4}[-./]\s?\d{1,2}[-./]\s?\d{1,2}\.?)\s*(?:\([가-힣]\))?\s+(\d{1,2}:\d{2})\s*[~\-–]\s*(\d{1,2}:\d{2})(?:\s+(\d+)(?:\s*분)?)?(?:\s+(평일|토요일|주말|휴일|공휴일|weekday|weekend|holiday)(?=\s|$))?(?:\s+\(근무\s*(\d{1,2}:\d{2})\s*[~\-–]\s*(\d{1,2}:\d{2})\))?(?:\s+(.*))?$/i;
+
     lines.forEach((rawLine, idx) => {
       const line = rawLine.trim();
       if (!line) return;
-      const m = /^(\d{4}[-./]\d{1,2}[-./]\d{1,2})\s+(\d{1,2}:\d{2})\s*[~-]\s*(\d{1,2}:\d{2})(?:\s+(\d+)(?:\s*분)?)?(?:\s+(평일|주말|휴일|공휴일|weekday|weekend|holiday))?(?:\s+(.*))?$/i.exec(line);
+      const m = RE.exec(line);
       if (!m) {
-        errors.push({ lineNo: idx + 1, raw: line });
-        return;
-      }
-      const date = normDate(m[1]), start = normTime(m[2]), end = normTime(m[3]);
-      if (!date || !start || !end || parseTime(end) <= parseTime(start)) {
-        errors.push({ lineNo: idx + 1, raw: line });
+        errors.push({ lineNo: idx + 1, raw: line, reason: '형식이 맞지 않아요.' });
         return;
       }
       const breakMin = m[4] !== undefined ? Math.max(0, parseInt(m[4], 10)) : 0;
-      const tag = (m[5] ?? '').toLowerCase();
-      const dayType = tag === '평일' || tag === 'weekday' ? 'weekday'
-        : tag === '주말' || tag === 'weekend' ? 'weekend'
-        : tag === '휴일' || tag === '공휴일' || tag === 'holiday' ? 'holiday'
-        : detectDayType(date);
-      const note = (m[6] ?? '').trim();
-      const rawMin = parseTime(end) - parseTime(start);
-      const otMin = calcMinutes({ dayType, start, end, breakMin });
-      rows.push({ lineNo: idx + 1, date, start, end, breakMin, dayType, rawMin, otMin, note, exists: !!(cur.logs[date]?.length) });
+      const explicitWork = m[6] && m[7] ? `${m[6].padStart(5, '0')}~${m[7].padStart(5, '0')}` : '';
+      const built = entry({
+        date: m[1],
+        start: m[2],
+        end: m[3],
+        dayType: m[5],
+        breakMin,
+        work: explicitWork,
+        note: (m[8] ?? '').trim()
+      });
+      if (typeof built === 'string') {
+        errors.push({ lineNo: idx + 1, raw: line, reason: built });
+        return;
+      }
+      const otMin = count(built).got;
+      rows.push({
+        lineNo: idx + 1,
+        date: built.date,
+        day: built.date,
+        start: built.start,
+        end: built.end,
+        breakMin: built.breakMin,
+        dayType: built.dayType,
+        type: built.type,
+        work: built.work || '',
+        rawMin: built.rawMin,
+        otMin,
+        note: built.note,
+        exists: !!(cur.logs[built.date]?.length)
+      });
     });
     return { rows, errors };
+  }
+
+  // Claude parse() 호환 래퍼
+  function parse(text) {
+    const { rows, errors } = parseScheduleText(text);
+    return { rows, bad: errors.map(e => [e.lineNo, e.reason || '모양이 달라요.']) };
   }
 
   // mode: 'skip' (기존 날짜 건너뛰기) | 'overwrite' (기존 날짜 덮어쓰기) | 'append' (기존 날짜에 추가)
@@ -255,7 +408,9 @@ window.overtimeTracker = (() => {
     let added = 0, overwritten = 0, skipped = 0, invalid = 0;
 
     for (const r of (Array.isArray(rows) ? rows : [])) {
-      const item = normalizeEntry({ ...r, id: uid() }, r?.date);
+      const dt = normDayType(r?.dayType ?? r?.type, r?.date || r?.day);
+      const defaultWork = dt === 'weekday' ? (normWork(r?.work) || `${cur.flex.start}~${cur.flex.end}`) : '';
+      const item = normalizeEntry({ ...r, id: uid() }, r?.date || r?.day, 0, defaultWork);
       if (!item) { invalid++; continue; }
       if (!grouped.has(item.date)) grouped.set(item.date, []);
       grouped.get(item.date).push(item);
@@ -325,18 +480,27 @@ window.overtimeTracker = (() => {
 
   return {
     MONTHLY_LIMIT_HOURS,
+    LIMIT: MONTHLY_LIMIT_HOURS,
+    TYPES,
     get: load,
     save,
     setGoalHours,
     setFlex,
+    entry,
     addEntry,
     updateEntry,
     removeEntry,
     removeLog: d => removeEntry(d),
+    typeOf,
     detectDayType,
+    mins: parseTime,
+    formatClock,
+    count,
     calcMinutes,
     calcDayMinutes,
+    span,
     formatMinutes,
+    parse,
     parseScheduleText,
     importScheduleRows,
     daySummary,

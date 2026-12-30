@@ -2,8 +2,8 @@
 {
   const $ = id => document.getElementById(id), el = (t, p = {}, ...kids) => { const e = Object.assign(document.createElement(t), p); e.append(...kids); return e; };
   const btn = (text, onclick, cls = 'btn') => el('button', { type: 'button', className: cls, textContent: text, onclick });
-  if (window.facts) Object.assign(window.facts, { TICKETS: window.facts.TICKETS ?? [], HOLIDAYS: window.facts.HOLIDAYS ?? {}, OPENING: window.facts.OPENING ?? new Date(2027, 2, 20), HOOPS: window.facts.HOOPS ?? [], BALLS: window.facts.BALLS ?? [], correct: window.facts.correct ?? (() => {}), recode: window.facts.recode ?? (() => ''), dday: window.facts.dday ?? (() => '') });
-  const { GAMES, SALES, SHOPS, KIA, TICKETS, HOLIDAYS, OPENING, HOOPS, BALLS, correct, recode, dday, day, clock, opens, left } = window.facts, sheet = $('sheet'), M = window.meeting;
+  if (window.facts) Object.assign(window.facts, { TICKETS: window.facts.TICKETS ?? [], HOLIDAYS: window.facts.HOLIDAYS ?? {}, OPENING: window.facts.OPENING ?? new Date(2027, 2, 20), HOOPS: window.facts.HOOPS ?? [], BALLS: window.facts.BALLS ?? [], KIAGAMES: window.facts.KIAGAMES ?? [], PARKS: window.facts.PARKS ?? {}, correct: window.facts.correct ?? (() => {}), recode: window.facts.recode ?? (() => ''), dday: window.facts.dday ?? (() => '') });
+  const { GAMES, SALES, SHOPS, PARKS, KIA, KIAGAMES, TICKETS, HOLIDAYS, OPENING, HOOPS, BALLS, correct, recode, dday, day, clock, opens, left } = window.facts, sheet = $('sheet'), M = window.meeting;
   const small = (...kids) => el('p', { className: 'small' }, ...kids), link = (href, t) => el('a', { href, target: '_blank', rel: 'noopener', textContent: t });
   let live = null, S = Object.assign({ tab: '', topic: '', mine: '', part: '경기 일정', view: '', memo: null }, window.claude?.hot?.data?.S);
   window.claude?.hot?.snapshot?.(() => ({ S: { ...S, tab: sheet.open ? S.tab : '' } }));
@@ -15,9 +15,14 @@
 
   store.on(name => { if (name == 'games' && store.can('games')) correct(store.all('games')); }); // before anything is drawn again
 
-  // ---- before anything is sent to an AI or to Notion : phone numbers, 주민번호, e-mail and 찌닝's own words are pointed out. send(text, ok) returns whether it went
+  // ---- before anything is sent to an AI or to Notion : SECRET words hard-block; sensitive items show 2-step confirmation + partial masking
   function guard(text, field, send) {
-    const found = window.shield.scan(text), box = $('guard'); box.ariaLabel = '보내기 전 확인'; if (!found.length) return send(text, true); const shut = () => { box.hidden = true; field?.focus(); };
+    const found = window.shield.scan(text), secret = window.shield.secret?.(text) ?? [], box = $('guard'); box.ariaLabel = '보내기 전 확인';
+    if (secret.length) {
+      box.replaceChildren(el('h3', { textContent: '이 글은 보낼 수 없어요' }), el('p', { className: 'small', textContent: '밖에 나가면 안 되는 자료일 수 있어서 AI와 노션에 보내지 않았어요.' }), el('ul', {}, ...secret.map(w => el('li', {}, el('i', { textContent: '비공개 말' }), el('b', { textContent: w })))), el('div', { className: 'row' }, btn('글 고치기', () => { box.hidden = true; field?.focus(); }, 'btn hot')), small('내부 자료가 아니라면 이 말을 빼고 다시 보내 주세요.'));
+      (sheet.open ? sheet : document.body).append(box); box.hidden = false; box.querySelector('.hot').focus({ focusVisible: false }); return;
+    }
+    if (!found.length) return send(text, true); const shut = () => { box.hidden = true; field?.focus(); };
     const sureChk = el('input', { type: 'checkbox' }), rawBtn = btn('그대로 보내기', () => { if (!sureChk.checked) return; box.hidden = true; send(text, true); });
     rawBtn.disabled = true; sureChk.onchange = () => { rawBtn.disabled = !sureChk.checked; };
     const autoBtn = btn('자동 마스킹해서 보내기', () => { box.hidden = true; send(window.shield.mask(text), true); }, 'btn hot');
@@ -37,7 +42,7 @@
     made = true; const now = window.shield.get(), rows = store.can('home') && store.get('home', 'report')?.rows || [['첫째 줄'], ['둘째 줄'], ['셋째 줄']];
     const kept = yes => told.textContent = yes ? '이 기기에 저장했어요.' : '이 기기에는 저장할 수 없어요. 브라우저의 저장 기능이 꺼져 있는지 봐 주세요.', put = (i, k, v) => { const list = rows.map((_, n) => ({ ...window.shield.get().people[n] })); list[i][k] = v.trim(); kept(window.shield.set({ people: list })); };
     if (people) box.append(...rows.map(([label], i) => { const f = (k, hint, type) => { const x = el('input', { type, value: now.people[i]?.[k] ?? '', placeholder: hint, ariaLabel: `${label} ${hint}`, maxLength: 40, autocomplete: 'off' }); x.onchange = () => put(i, k, x.value); return x; }; return el('div', { className: 'who' }, el('span', { textContent: label }), f('name', '이름', 'text'), f('tel', '전화번호', 'tel')); }), small('한글이나 PDF로 받을 때만 서식의 빈칸에 들어가요. 비워 두면 서식 그대로 나와요.'));
-    if (words) { const w = el('textarea', { value: now.words, placeholder: '예 : 내부 사업 이름, 과제 이름', ariaLabel: '확인할 말', maxLength: 3000 }); w.onchange = () => kept(window.shield.set({ words: w.value })); box.append(el('label', {}, '밖으로 보내면 안 되는 말 (쉼표나 줄로 나눠 적기)', w), small('전화번호, 주민번호, 이메일은 적지 않아도 찾아요.')); }
+    if (words) { const w = el('textarea', { value: now.words, placeholder: '예 : 내부 사업 이름, 과제 이름', ariaLabel: '확인할 말', maxLength: 3000 }); w.onchange = () => kept(window.shield.set({ words: w.value })); box.append(el('label', {}, '밖으로 보내면 안 되는 말 (쉼표나 줄로 나눠 적기)', w), small('전화번호, 주민번호, 사업자번호, 계좌번호, 주소, 이메일은 적지 않아도 찾아요.'), ...(window.shield.SECRET ? [small(`이 말이 있는 글은 아예 보내지 않아요 : ${window.shield.SECRET.join(', ')}`)] : [])); }
     box.append(small('이 기기의 브라우저에만 저장돼요. AI, 노션, 오피스 저장 공간에는 보내지 않아요. 다른 기기에서는 다시 적어야 하고, 브라우저 기록을 지우면 함께 지워질 수 있어요.'), btn('이 기기에서 모두 지우기', () => { window.shield.clear(); box.querySelectorAll('input,textarea').forEach(x => x.value = ''); told.textContent = '지웠어요.'; }), told);
     }
   }
@@ -133,7 +138,7 @@
   }
   const fresh = { cat: '업무', repeat: '', day: 0, month: 0 };
 
-  // ---- 초과근무·유연근무 (1층 업무 > 할 일 상단) : 하루 다건 기록, 월 목표/57시간 한도, 이미지 드롭/붙여넣기, 텍스트 일괄 반영
+  // ---- 초과근무·유연근무 (1층 업무 > 할 일 상단) : 하루 다건 기록, 월 목표/57시간 한도, 근무표 사진 마스킹/AI 인식(sheet-photo.js), 텍스트 일괄 반영
   function overtimeBox() {
     const OT = window.overtimeTracker;
     if (!OT) return Object.assign(el('div'), { draw() {} });
@@ -143,11 +148,12 @@
     const prevM = btn('◀', () => shiftMonth(-1)), nextM = btn('▶', () => shiftMonth(1)), ymTitle = el('b'), summaryTxt = el('span');
     head.append(el('div', { className: 'row', style: 'margin:0;align-items:center' }, prevM, ymTitle, nextM), summaryTxt, toggleBtn);
 
-    let ym = S.otMonth || date().slice(0, 7), editTarget = null, parsed = [], imgUrl = '';
+    let ym = S.otMonth || date().slice(0, 7), editTarget = null, parsed = [], photoMins = {}, imgUrl = '';
     const shiftMonth = delta => {
       const [y, m] = ym.split('-').map(Number), d = new Date(y, m - 1 + delta, 1);
       ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; S.otMonth = ym; draw();
     };
+    const fmtClock = t => OT.formatClock ? OT.formatClock(t) : t;
 
     // 1) 유연근무·목표 설정
     const goalIn = el('input', { type: 'number', min: 1, max: 300, step: 0.5, ariaLabel: '월 목표 시간' });
@@ -160,7 +166,8 @@
         el('label', {}, '유연 출근', flexStart),
         el('label', {}, '유연 퇴근', flexEnd),
         el('label', {}, '휴게(분)', flexBrk)),
-      el('button', { className: 'btn', textContent: '설정 저장' }));
+      el('button', { className: 'btn', textContent: '설정 저장' }),
+      small('앞으로 적는 평일 기록에 이 근무시간이 함께 저장돼요. 과거 기록은 바뀌지 않아요.'));
     flexForm.onsubmit = e => {
       e.preventDefault();
       const g = parseFloat(goalIn.value), fs = flexStart.value, fe = flexEnd.value, fb = parseInt(flexBrk.value, 10);
@@ -173,18 +180,26 @@
       say('초과근무 설정을 저장했어요.');
     };
 
-    // 2) 하루 다건 추가·수정 폼
+    // 2) 하루 다건 추가·수정 폼 (새벽 05:00 이전 익일 자동 처리 + 해당일 유연근무 work 보존)
     const eDate = el('input', { type: 'date', value: date(), ariaLabel: '근무 날짜' });
     const eType = el('select', { ariaLabel: '구분' }, ...[['auto', '자동'], ['weekday', '평일'], ['weekend', '주말'], ['holiday', '휴일']].map(([v, t]) => el('option', { value: v, textContent: t })));
-    const eStart = el('input', { type: 'time', value: '18:00', ariaLabel: '시작 시각' });
+    const eStart = el('input', { type: 'time', value: OT.get().flex.end || '18:00', ariaLabel: '시작 시각' });
     const eEnd = el('input', { type: 'time', value: '20:00', ariaLabel: '종료 시각' });
     const eBrk = el('input', { type: 'number', min: 0, max: 480, step: 5, value: '0', ariaLabel: '휴게 분' });
-    const eNote = el('input', { type: 'text', placeholder: '메모 (예: 아침 조기출근, 야근)', maxLength: 80, ariaLabel: '메모' });
+    const eNote = el('input', { type: 'text', placeholder: '메모 (예 : 아침 조기출근, 야근)', maxLength: 100, ariaLabel: '메모' });
+    const holWarn = small(''); holWarn.hidden = true;
+    const checkHolWarn = () => {
+      const yr = (eDate.value || '').slice(0, 4);
+      const known = !yr || Object.keys(HOLIDAYS).some(k => k.startsWith(yr));
+      holWarn.hidden = known;
+      if (!known) holWarn.textContent = `${yr}년 공휴일은 오피스가 아직 몰라요. 공휴일이면 구분을 직접 바꿔 주세요.`;
+    };
+    eDate.onchange = checkHolWarn; checkHolWarn();
     const eSubmit = el('button', { className: 'btn hot', textContent: '기록 추가' });
     const eCancel = btn('취소', () => { editTarget = null; resetEntryForm(); }); eCancel.hidden = true;
     const resetEntryForm = () => {
       eSubmit.textContent = '기록 추가'; eCancel.hidden = true;
-      eStart.value = '18:00'; eEnd.value = '20:00'; eBrk.value = '0'; eNote.value = ''; eType.value = 'auto';
+      eStart.value = OT.get().flex.end || '18:00'; eEnd.value = '20:00'; eBrk.value = '0'; eNote.value = ''; eType.value = 'auto';
     };
     const entryForm = el('form', { className: 'ot-sec' },
       el('div', { className: 'ot-two' },
@@ -194,83 +209,101 @@
         el('label', {}, '종료', eEnd),
         el('label', {}, '휴게(분)', eBrk),
         el('label', {}, '메모', eNote)),
+      holWarn,
+      small('새벽 05:00 이전 종료 시각은 다음 날로 자동 계산돼요. 평일 조기출근은 1시간 이상일 때 저녁 초과근무와 합산돼요.'),
       el('div', { className: 'row wrap', style: 'margin:0' }, eSubmit, eCancel));
     entryForm.onsubmit = e => {
       e.preventDefault();
       const d = eDate.value, s = eStart.value, en = eEnd.value, br = parseInt(eBrk.value, 10) || 0, nt = eNote.value.trim();
       const dt = eType.value == 'auto' ? OT.detectDayType(d) : eType.value;
       if (!d || !s || !en) return say('날짜와 시작·종료 시각을 입력해 주세요.');
+      const check = OT.entry({ date: d, dayType: dt, start: s, end: en, breakMin: br, note: nt, work: editTarget?.work });
+      if (typeof check == 'string') return say(check);
       const res = editTarget
-        ? OT.updateEntry(editTarget.date, editTarget.id, { date: d, dayType: dt, start: s, end: en, breakMin: br, note: nt })
-        : OT.addEntry({ date: d, dayType: dt, start: s, end: en, breakMin: br, note: nt });
+        ? OT.updateEntry(editTarget.date, editTarget.id, { date: check.date, dayType: check.dayType, start: check.start, end: check.end, breakMin: check.breakMin, work: check.work, note: check.note })
+        : OT.addEntry(check);
       if (!res) return say('종료 시각이 시작 시각보다 늦어야 해요.');
-      ym = d.slice(0, 7); S.otMonth = ym;
+      ym = check.date.slice(0, 7); S.otMonth = ym;
       const wasEdit = !!editTarget; editTarget = null; resetEntryForm();
       say(wasEdit ? '초과근무 기록을 수정했어요.' : '초과근무 기록을 추가했어요.');
     };
 
-    // 3) 이미지 드래그앤드롭 / 붙여넣기 미리보기 + 텍스트 일괄 반영
-    const drop = el('div', { className: 'ot-drop', tabIndex: 0, textContent: '근무표 이미지 드래그 · 붙여넣기(Ctrl+V)' });
-    const imgEl = el('img', { className: 'ot-preview', hidden: true, alt: '미리보기 이미지' });
-    const clearImg = btn('이미지 지우기', () => { if (imgUrl) URL.revokeObjectURL(imgUrl); imgUrl = ''; imgEl.hidden = true; imgEl.src = ''; clearImg.hidden = true; }); clearImg.hidden = true;
-    const showFile = f => {
-      if (!f || !f.type?.startsWith('image/')) return;
-      if (imgUrl) URL.revokeObjectURL(imgUrl);
-      imgUrl = URL.createObjectURL(f); imgEl.src = imgUrl; imgEl.hidden = false; clearImg.hidden = false;
-    };
-    drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
-    drop.ondragleave = () => drop.classList.remove('over');
-    drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); showFile(e.dataTransfer?.files?.[0]); };
-    drop.onpaste = e => {
-      const items = [...(e.clipboardData?.items ?? [])], img = items.find(x => x.type?.startsWith('image/'));
-      if (img) { e.preventDefault(); showFile(img.getAsFile()); }
-    };
-
-    const txt = el('textarea', { className: 'ot-txt', placeholder: 'YYYY-MM-DD HH:MM~HH:MM 휴게분\n2026-10-05 18:00~20:30 0\n2026-10-10 09:00~14:00 60', ariaLabel: '근무표 일괄 입력' });
-    txt.onpaste = e => {
-      const items = [...(e.clipboardData?.items ?? [])], img = items.find(x => x.type?.startsWith('image/'));
-      if (img) { e.preventDefault(); showFile(img.getAsFile()); }
-    };
+    // 3) 근무표 사진 마스킹 + AI 인식(sheet-photo.js) 및 텍스트 여러 줄 일괄 반영
+    const txt = el('textarea', { className: 'ot-txt', placeholder: '2027-01-05 18:00~21:00\n2027-01-05 08:55~21:10 (근무 09:00~18:00)\n2027-01-09 09:00~14:00 60 공휴일', ariaLabel: '근무표 일괄 입력' });
     const previewWrap = el('div', { className: 'grid' });
     const applyRow = el('div', { className: 'row wrap' });
     const doImport = mode => {
       if (!parsed.length) return;
       const r = OT.importScheduleRows(parsed, { mode });
-      txt.value = ''; parsed = []; previewWrap.replaceChildren(); applyRow.replaceChildren();
+      if (parsed[0]?.date) { ym = parsed[0].date.slice(0, 7); S.otMonth = ym; }
+      txt.value = ''; parsed = []; photoMins = {}; previewWrap.replaceChildren(); applyRow.replaceChildren();
       say(`반영 완료 : 추가 ${r.added}건, 덮어쓰기 ${r.overwritten}건, 건너뜀 ${r.skipped}건`);
     };
-    const parseBtn = btn('미리보기', () => {
+    const renderPreview = () => {
       const { rows, errors } = OT.parseScheduleText(txt.value);
       parsed = rows;
-      const KIND = { weekday: '평일', weekend: '주말', holiday: '휴일' };
+      const KIND = { weekday: '평일', weekend: '토요일', holiday: '공휴일' };
+      const diffNote = r => photoMins[r.date] != null && photoMins[r.date] != r.otMin ? ` (사진 ${OT.formatMinutes(photoMins[r.date])})` : '';
       previewWrap.replaceChildren(
         ...(rows.length ? [el('table', {},
-          el('thead', {}, el('tr', {}, ...['날짜', '시간', '휴게', '구분', '단건', '상태'].map(h => el('th', { textContent: h })))),
+          el('thead', {}, el('tr', {}, ...['날짜', '시간', '휴게', '구분', '인정', '상태'].map(h => el('th', { textContent: h })))),
           el('tbody', {}, ...rows.map(r => el('tr', {},
             el('td', { textContent: r.date }),
-            el('td', { textContent: `${r.start}~${r.end}` }),
+            el('td', { textContent: `${r.start}~${fmtClock(r.end)}${r.work ? ` (${r.work})` : ''}` }),
             el('td', { className: 'n', textContent: `${r.breakMin}분` }),
             el('td', { textContent: KIND[r.dayType] }),
-            el('td', { className: 'n', textContent: OT.formatMinutes(r.otMin) }),
+            el('td', { className: 'n', textContent: OT.formatMinutes(r.otMin) + diffNote(r) }),
             el('td', {}, el('span', { className: 'ot-tag' + (r.exists ? ' dup' : ' alt'), textContent: r.exists ? '기존 있음' : '신규' }))))))] : []),
-        ...(errors.length ? [small(`형식 오류 ${errors.length}줄 : ` + errors.map(x => `${x.lineNo}행`).join(', '))] : [])
+        ...(errors.length ? [small(`형식 오류 ${errors.length}줄 : ` + errors.map(x => `${x.lineNo}행(${x.reason || '형식 오류'})`).join(', '))] : [])
       );
       applyRow.replaceChildren(...(rows.length ? [
         btn('기존 날짜 건너뛰고 반영', () => doImport('skip'), 'btn hot'),
         btn('기존 날짜에 추가 반영', () => doImport('append'), 'btn'),
         btn('기존 날짜 덮어쓰기', () => doImport('overwrite'), 'btn')
       ] : []));
+    };
+    const parseBtn = btn('미리보기', renderPreview);
+
+    const photo = window.sheetPhoto?.box({
+      el, btn, small,
+      done: ({ out, mins }) => {
+        photoMins = mins || {};
+        txt.value = [txt.value.trim(), ...out].filter(Boolean).join('\n');
+        renderPreview();
+        previewWrap.scrollIntoView({ block: 'nearest' });
+      }
     });
+    const drop = el('div', { className: 'ot-drop', tabIndex: 0, textContent: '근무표 사진 드래그 · 붙여넣기(Ctrl+V) — 이름/생일 분홍 가림 지원' });
+    const imgEl = el('img', { className: 'ot-preview', hidden: true, alt: '미리보기 이미지' });
+    const clearImg = btn('이미지 지우기', () => { if (imgUrl) URL.revokeObjectURL(imgUrl); imgUrl = ''; imgEl.hidden = true; imgEl.src = ''; clearImg.hidden = true; }); clearImg.hidden = true;
+    const showFile = f => {
+      if (!f || !f.type?.startsWith('image/')) return;
+      if (photo) { photo.open(f); return; }
+      if (imgUrl) URL.revokeObjectURL(imgUrl);
+      imgUrl = URL.createObjectURL(f); imgEl.src = imgUrl; imgEl.hidden = false; clearImg.hidden = false;
+    };
+    drop.onclick = () => document.getElementById('ot-file')?.click();
+    drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+    drop.ondragleave = () => drop.classList.remove('over');
+    drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); showFile(e.dataTransfer?.files?.[0]); };
+    const handlePaste = e => {
+      const items = [...(e.clipboardData?.items ?? [])], img = items.find(x => x.type?.startsWith('image/'));
+      if (img) { e.preventDefault(); showFile(img.getAsFile()); }
+    };
+    drop.onpaste = handlePaste;
+    txt.onpaste = handlePaste;
+
     const batchBox = el('details', { className: 'ot-sec', style: 'margin-top:8px' },
-      el('summary', { textContent: '이미지 · 텍스트 일괄 입력' }),
-      drop, imgEl, clearImg, txt, el('div', { className: 'row', style: 'margin:0 0 8px' }, parseBtn), previewWrap, applyRow);
+      el('summary', { textContent: '근무표 사진 · 여러 줄 일괄 입력' }),
+      ...(photo ? [photo] : []), drop, imgEl, clearImg, txt, el('div', { className: 'row', style: 'margin:0 0 8px' }, parseBtn), previewWrap, applyRow);
 
     // 4) 일자별 다건 기록 목록
     const listWrap = el('div', { className: 'ot-sec' });
-    body.append(entryForm, listWrap, batchBox, flexForm);
+    const lawRef = el('p', { className: 'small' }, '실제 인정 시간은 근무 시스템이 기준이에요. 근거 : ', link('https://www.law.go.kr/' + encodeURI('법령/지방공무원수당등에관한규정/제15조'), '지방공무원 수당 등에 관한 규정 제15조'));
+    body.append(entryForm, listWrap, batchBox, flexForm, lawRef);
     box.append(head, barWrap, body);
 
-    const KIND_KO = { weekday: '평일', weekend: '주말', holiday: '휴일' };
+    const KIND_KO = { weekday: '평일', weekend: '토요일', holiday: '공휴일' };
     function draw() {
       const sum = OT.monthSummary(ym), [y, m] = sum.ym.split('-').map(Number);
       ymTitle.textContent = `${y}년 ${m}월 초과근무`;
@@ -283,10 +316,12 @@
 
       listWrap.replaceChildren(...(sum.days.length ? sum.days.map(d => {
         const rows = d.entries.map(r => el('li', { className: 'item', style: 'gap:6px;padding:4px 0' },
-          el('span', { style: 'flex:1;font-size:14px', textContent: `${r.start}~${r.end} (${KIND_KO[r.dayType]}${r.dayType != 'weekday' && r.breakMin ? `, 휴게 ${r.breakMin}분` : ''})${r.note ? ' · ' + r.note : ''}` }),
+          el('span', { style: 'flex:1;font-size:14px', textContent: `${r.start}~${fmtClock(r.end)} (${KIND_KO[r.dayType]}${r.work ? `, 근무 ${r.work}` : ''}${r.dayType != 'weekday' && r.breakMin ? `, 휴게 ${r.breakMin}분` : ''})${r.note ? ' · ' + r.note : ''}` }),
           btn('수정', () => {
-            editTarget = { date: r.date, id: r.id };
-            eDate.value = r.date; eType.value = r.dayType; eStart.value = r.start; eEnd.value = r.end; eBrk.value = String(r.breakMin ?? 0); eNote.value = r.note ?? '';
+            editTarget = { date: r.date, id: r.id, work: r.work || '' };
+            const endForInput = OT.mins(r.end) >= 1440 ? `${String(Math.floor(OT.mins(r.end) / 60) - 24).padStart(2, '0')}:${r.end.slice(3)}` : r.end;
+            eDate.value = r.date; eType.value = r.dayType; eStart.value = r.start; eEnd.value = endForInput; eBrk.value = String(r.breakMin ?? 0); eNote.value = r.note ?? '';
+            checkHolWarn();
             eSubmit.textContent = '수정 저장'; eCancel.hidden = false; eStart.focus();
           }),
           cross(`${r.date} ${r.start} 기록 지우기`, () => { OT.removeEntry(r.date, r.id); say('초과근무 기록을 지웠어요.'); })));
@@ -457,6 +492,8 @@
     };
   }
   const P = window.papers, report = (l, form) => { const [body, ask] = P.split(l.text); return [form && form != '글' || P.hasTable(body) ? P.view(body, form) : el('p', { textContent: body }), ...(ask ? [el('small', { className: 'ask', textContent: ask })] : []), ...(l.fixed ? [el('small', { className: 'ask', textContent: '표의 합계가 틀려서 오피스가 다시 계산했어요.' })] : [])]; };
+  // every answer of an AI is a draft until 찌닝 approves it. Shown on the screen only, so the files stay clean
+  const draftTag = t => el('small', { className: 'draft', textContent: `미확인·초안, 확인 기준일 : ${date(new Date(t))}` });
   // 표기 점검 : shown before the files. It points out, and leaves the choice to 찌닝. Everything happens on this device
   const GENERAL = '이 모양은 법령과 국립국어원 자료를 보고 만든 일반 서식이에요. 우리 기관 서식이 따로 있으면 그쪽에 맞춰 주세요.';
   function proofBox(toFix) {
@@ -479,8 +516,8 @@
     return why => {
       const j = store.get('jobs', id), now = J.run.get(id); if (!j) return; if (why == 'text') { if (now && ul.lastChild) ul.lastChild.querySelector('p').textContent = now.text || '일하는 중이에요…'; return; }
       const s = J.state({ id, ...j }); let n = 0; title.textContent = M.NAME[j.who] + '에게 맡긴 일';
-      ul.replaceChildren(row('me', j.text, at(j.at)), ...j.log.map(l => l.by == 'me' ? row('me', l.text, `고칠 점, ${at(l.at)}`) : row(l.by, null, `${++n}번째 보고, ${at(l.at)}`, ...report(l, j.form))), ...(now ? [row(j.who, now.text || '일하는 중이에요…', '', btn('멈추기', () => now.stop()))] : []));
-      info.textContent = J.errors.get(id) ?? (now ? '끝날 때까지 이 화면을 열어 두세요. 다른 방에 다녀와도 괜찮아요.' : s == 'stuck' ? '오피스가 닫혀서 일이 멈췄어요. 이어서 시켜 주세요.' : ''); stamp.hidden = undo.hidden = s != 'ok'; yes.hidden = form.hidden = s != 'report'; copy.hidden = !['report', 'ok'].includes(s); proof.hidden = copy.hidden; if (!proof.hidden) proof.fill(J.last(j).text, j.form, s == 'report'); take.hidden = copy.hidden || !P.canSave(); if (!take.hidden) files[0].hidden = !P.hasTable(J.last(j).text); more.hidden = s != 'stuck'; for (const b of [yes, undo, gone, back]) b.disabled = !store.can('jobs'); back.disabled ||= !J.ready(j.who); more.disabled = !J.ready(j.who); if (j.log.length != seen) { told.textContent = ''; copy.textContent = '결과 복사하기'; if (j.log.length > 1) setTimeout(() => ul.lastChild?.scrollIntoView({ block: 'start' })); seen = j.log.length; }
+      ul.replaceChildren(row('me', j.text, at(j.at)), ...j.log.map(l => l.by == 'me' ? row('me', l.text, `고칠 점, ${at(l.at)}`) : row(l.by, null, `${++n}번째 보고, ${at(l.at)}`, ...(j.ok ? [] : [draftTag(l.at)]), ...report(l, j.form))), ...(now ? [row(j.who, now.text || '일하는 중이에요…', '', btn('멈추기', () => now.stop()))] : []));
+      info.textContent = J.errors.get(id) ?? (now ? '끝날 때까지 이 화면을 열어 두세요. 다른 방에 다녀와도 괜찮아요.' : s == 'stuck' ? '오피스가 닫혀서 일이 멈췄어요. 이어서 시켜 주세요.' : ''); stamp.hidden = undo.hidden = s != 'ok'; yes.hidden = form.hidden = s != 'report'; copy.hidden = !['report', 'ok'].includes(s); proof.hidden = copy.hidden; if (!proof.hidden) proof.fill(J.last(j).text, j.form, s == 'report'); take.hidden = copy.hidden || !P.canSave(); if (!take.hidden) files[0].hidden = !P.hasTable(J.last(j).text); more.hidden = s != 'stuck'; for (const b of [yes, undo, gone, back]) b.disabled = !store.can('jobs'); back.disabled ||= !J.ready(j.who); more.disabled ||= !J.ready(j.who); if (j.log.length != seen) { told.textContent = ''; copy.textContent = '결과 복사하기'; if (j.log.length > 1) setTimeout(() => ul.lastChild?.scrollIntoView({ block: 'start' })); seen = j.log.length; }
     };
   }
   // ---- 함께 만들기 : split one piece of work between the AIs, get one report back
@@ -489,7 +526,7 @@
     let was = null, draw; return why => { if (S.view && store.can('team') && !store.get('team', S.view)) S.view = ''; if (was !== S.view) { was = S.view; box.replaceChildren(); $('body').scrollTop = 0; draw = S.view ? oneTeam(box, S.view) : teamList(box); } draw(why); };
   }
   function teamList(box) {
-    const ext = el('div', { className: 'banner', hidden: true }), t = area('team-new', '함께 만들 일', 'plan'), go = btn('함께 만들기', () => { const text = t.value.trim(); if (!text) return t.focus(); const part = G.roles().list.find(r => window.shield.scan(r.part).length); if (part) return say('맡은 부분의 이름에 가려야 할 말이 있어요 : ' + part.part); guard(text, t, (x, ok) => { const id = G.give(x, ok, S.teamForm); if (id) { t.value = S.plan = ''; S.view = id; live.draw(); } }); }, 'btn hot wide'), info = el('p', { className: 'empty', role: 'status' }), list = el('div'), who = el('div'), fold = el('details', { className: 'roles', open: !!S.roles }, el('summary', { textContent: '누가 무엇을 맡을까요?' }), who); fold.ontoggle = () => S.roles = fold.open; t.placeholder = '예 : 3월에 주민 200명쯤 오는 야외 청렴 행사를 하려고 해. 예산은 300만 원';
+    const ext = el('div', { className: 'banner', hidden: true }), t = area('team-new', '함께 만들 일', 'plan'), go = btn('함께 만들기', () => { const text = t.value.trim(); if (!text) return t.focus(); const part = G.roles().list.find(r => window.shield.stop ? window.shield.stop(r.part) : window.shield.scan(r.part).length); if (part) return say('맡은 부분의 이름에 보내면 안 되는 말이 있어요 : ' + part.part); guard(text, t, (x, ok) => { const id = G.give(x, ok, S.teamForm); if (id) { t.value = S.plan = ''; S.view = id; live.draw(); } }); }, 'btn hot wide'), info = el('p', { className: 'empty', role: 'status' }), list = el('div'), who = el('div'), fold = el('details', { className: 'roles', open: !!S.roles }, el('summary', { textContent: '누가 무엇을 맡을까요?' }), who); fold.ontoggle = () => S.roles = fold.open; t.placeholder = '예 : 3월에 주민 200명쯤 오는 야외 청렴 행사를 하려고 해. 예산은 300만 원';
     const kind = el('div'), general = small(GENERAL); S.teamForm ??= '업무보고'; const pick = () => { kind.replaceChildren(chips(J.DOCS ?? ['업무보고'], S.teamForm, f => { S.teamForm = f; pick(); })); kind.firstChild.classList.add('four'); general.hidden = !P.own3(S.teamForm); }; pick();
     box.append(ext, el('h3', { textContent: '무엇을 함께 만들까요?' }), kind, general, t, fold, go, small('비서들이 서로의 답을 보지 않고 맡은 부분만 쓴 다음, 클로드가 고른 모양의 문서 하나로 합쳐요. 내부 자료나 개인 정보는 넣지 마세요.'), info, list, mineBox()); let drawn = '', filling = false; // taking a box away while it is being typed in saves it, which asks for another drawing
     const people = () => {
@@ -517,10 +554,10 @@
       steps.replaceChildren(...(j.roles.some(r => G.kind(r.part) == 'law') ? [mark('법령 도구 확인', now?.step == 'law' ? 'now' : j.lawAt ? 'done' : 'no')] : []), ...j.roles.map((r, i) => mark(`${r.part} : ${M.NAME[r.who]}`, j.got[i] ? 'done' : now?.on.has(i) ? 'now' : 'no')), mark('하나로 합치기 : 클로드', after('draft', j.draft)), mark('빠진 점 검토 : ' + M.NAME[j.review?.who ?? now?.who ?? 'gpt'], after('review', j.review)), mark('마무리 : 클로드', now?.step == 'fix' ? 'now' : after('final', ended)));
       info.textContent = now ? (now.stopped ? '멈추는 중이에요.' : STEP[now.step] + ' 끝날 때까지 이 화면을 열어 두세요.') : G.errors.get(id) ?? (s == 'stuck' && j.lawNo ? j.lawNo + ' 그래서 비서들은 아직 시작하지 않았어요.' : s == 'stuck' ? '오피스가 닫혀서 멈췄어요. 이어서 하면 남은 부분부터 해요.' : lost.length ? '빠진 부분이 있어요. 이어서 하면 채워서 다시 합쳐요.' : M.S.note && !j.noted ? M.S.note : '');
       halt.hidden = !now; halt.disabled = !!now?.stopped; go.hidden = !!now || !(s == 'stuck' || lost.length && s == 'report'); go.disabled = !G.can(); const free = ended && !now;
-      const key = JSON.stringify([l?.at, j.got && Object.keys(j.got)]); if (key != shown) {
+      const key = JSON.stringify([l?.at, !!j.ok, j.got && Object.keys(j.got)]); if (key != shown) {
         shown = key; told.textContent = '';
         const lawLinks = ended && G.lawLinks ? G.lawLinks(j) : [];
-        out.replaceChildren(...(ended ? [el('h3', { textContent: G.count(j) > 1 ? `결과물 (${G.count(j)}번째)` : '결과물' }), ...report({ text: G.full(j), fixed: l.fixed }, G.formOf(j)), ...(lawLinks.length ? [small('법령 원문 바로가기 : ', ...lawLinks.flatMap((x, k) => [k ? ', ' : '', link(x.url, x.label)]))] : []), ...(j.roles.some((r, i) => G.kind(r.part) == 'law' && j.got[i] && !j.got[i].laws?.length) ? [small('이번에는 법령 도구로 읽은 원문이 없어요. 법 부분은 그대로 쓰지 마세요.')] : []), small('법과 예산은 틀릴 수 있어요. 쓰기 전에 꼭 확인해 주세요.')] : []));
+        out.replaceChildren(...(ended ? [el('h3', { textContent: G.count(j) > 1 ? `결과물 (${G.count(j)}번째)` : '결과물' }), ...(j.ok ? [] : [draftTag(l.at)]), ...report({ text: G.full(j), fixed: l.fixed }, G.formOf(j)), ...(lawLinks.length ? [small('법령 원문 바로가기 : ', ...lawLinks.flatMap((x, k) => [k ? ', ' : '', link(x.url, x.label)]))] : []), ...(j.roles.some((r, i) => G.kind(r.part) == 'law' && j.got[i] && !j.got[i].laws?.length) ? [small('이번에는 법령 도구로 읽은 원문이 없어요. 법 부분은 그대로 쓰지 마세요.')] : []), small('법과 예산은 틀릴 수 있어요. 쓰기 전에 꼭 확인해 주세요.')] : []));
       }
       stamp.hidden = undo.hidden = s != 'ok'; yes.hidden = s != 'report'; form.hidden = !free || s == 'ok'; proof.hidden = !free; if (free) proof.fill(l.text, G.formOf(j), s == 'report'); take.hidden = !free || !P.canSave(); if (!take.hidden) files[2].hidden = !P.hasTable(l.text); write.hidden = !free || j.noted == G.count(j) || M.S.notion != 'on' || M.isWriting(); for (const b of [yes, undo, gone, back, use]) b.disabled = !store.can('team'); back.disabled ||= !G.can(); use.disabled ||= !G.can();
       dates.replaceChildren(...(j.noted ? [el('li', { className: 'seen' }, small(link(M.urlOf(j), '노션에서 보기')))] : []), ...(j.dates ? [row('pickle', j.dates, '노션에 쓴 진짜 의견')] : j.asked && ended ? [row('pickle', '피클이 노션에서 날짜를 챙기면 여기에 저절로 떠요.', '')] : [])); handCard(hand, ended ? handsOfTeam(j) : []); use.hidden = !j.dates || !free || s == 'ok' || j.log.some(x => x.by == 'me' && x.text.includes(j.dates));
@@ -1246,9 +1283,7 @@
               ddayTxt = diff > 0 ? `만료 D-${diff} (${r.expireDate})` : diff === 0 ? `오늘 만료 D-DAY (${r.expireDate})` : `만료 지남 (${Math.abs(diff)}일 경과)`;
             }
             if (!r.total && !regDetails.dataset.init) { regDetails.open = true; regDetails.dataset.init = '1'; }
-            if (document.activeElement != regStudio) regStudio.value = r.studio;
-            if (document.activeElement != regTotal) regTotal.value = r.total || '';
-            if (document.activeElement != regExp) regExp.value = r.expireDate;
+            const is = JSON.stringify([r.studio, r.total, r.expireDate]); if (is != regDetails.dataset.is) { regDetails.dataset.is = is; regStudio.value = r.studio; regTotal.value = r.total || ''; regExp.value = r.expireDate; }
             regStudio.disabled = regTotal.disabled = regExp.disabled = regSaveBtn.disabled = !canH;
             regCard.replaceChildren(...(!canH ? [el('p', { className: 'empty', textContent: waitText('home') })] : [el('h4', { textContent: r.studio || '등록한 바레 학원' }), el('p', { className: 'sum', style: 'margin:4px 0' }, r.total ? `남은 횟수 ${leftN}회 (출석 ${used} / ${r.total}회)` : '아래에서 총 횟수와 만료일을 설정해 주세요.'), small(ddayTxt), bar(pct)]));
             stampGrid.replaceChildren(...Array.from({ length: r.total }, (_, idx) => {
@@ -1278,7 +1313,12 @@
         }
       };
     }],
-    base: ['야구', ['games'], box => sport(box, w => w.append(...(dday() ? [el('div', { className: 'next' }, el('span', { textContent: `프로야구 개막전 ${day(OPENING)}, KIA 대 키움 (광주)` }), el('b', { textContent: dday() == 'D-DAY' ? '오늘 개막!' : dday() }), el('span', { className: 'pill ours', textContent: '홈' }))] : []), el('h3', { textContent: 'KIA 2027 시즌 첫 경기들' }), el('ul', {}, ...KIA.map(([d, t, p]) => el('li', { className: 'game' }, el('span', { textContent: d }), el('b', { textContent: t }), el('span', { className: p == '홈' ? 'pill ours' : 'pill', textContent: p })))), small('출처 : ', link('https://www.etoday.co.kr/news/view/2662705', '이투데이 2027 일정 기사'), '. 확인한 경기만 넣었어요.')),
+    base: ['야구', ['games'], box => sport(box, w => {
+      if (dday()) w.append(el('div', { className: 'next' }, el('span', { textContent: `프로야구 개막전 ${day(OPENING)}, KIA 대 키움 (광주)` }), el('b', { textContent: dday() == 'D-DAY' ? '오늘 개막!' : dday() }), el('span', { className: 'pill ours', textContent: '홈' })));
+      const now = Date.now(), next = KIAGAMES.find(g => +g.at > now - 4 * 36e5), months = [...new Set(KIAGAMES.map(g => g.at.getMonth() + 1))], m = months.includes(S.basemonth) ? S.basemonth : next ? next.at.getMonth() + 1 : months.at(-1), rows = KIAGAMES.filter(g => g.at.getMonth() + 1 == m);
+      w.append(el('h3', { textContent: `KIA 2027년 ${m}월 경기 ${rows.length}개` }), chips(months.map(k => k + '월'), m + '월', k => { S.basemonth = parseInt(k); live.draw(); }), el('ul', {}, ...rows.map(g => el('li', { className: 'game' }, el('span', { textContent: `${day(g.at)} ${clock(g.at)}` }), el('b', { textContent: g.vs }), el('span', { className: g.home ? 'pill ours' : 'pill', textContent: g.home ? '홈' : PARKS[g.vs] ?? '원정' })))),
+        small('출처 : ', link('https://www.koreabaseball.com/Schedule/Schedule.aspx', 'KBO 공식 일정'), '. 2026년 12월 30일에 확인한 정규시즌 경기로, KBO가 날짜를 정한 8월 29일까지예요. 그 뒤 경기는 발표되면 넣을게요.'));
+    },
       w => w.append(...clubs('야구')))],
     hoop: ['농구', ['home', 'games'], box => sport(box, w => {
       const now = Date.now(), soon = GAMES.filter(g => +g.at > now - 3 * 36e5); let m = 0; const kids = [];

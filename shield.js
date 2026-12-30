@@ -7,13 +7,14 @@ window.shield = (() => {
   const clear = () => { try { localStorage.removeItem(KEY); } catch { /* nothing was kept */ } ears.forEach(f => f()); };
   const FIXED = [
     ['주민번호', new RegExp(`(?<!\\d)\\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\\d|3[01])[-\\s‐–]{0,3}[1-8][\\d*]{6}(?!\\d)`, 'g')],
+    ['사업자번호', /(?<!\d)\d{3}[-\s‐–]\d{2}[-\s‐–]\d{5}(?!\d)/g],
     ['이메일', /[\w.+-]+\s?@\s?[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g],
     ['전화번호', new RegExp(`(?<![\\d.,])\\(?(?:\\+82${G}0?|0)(?:1[016789]|2|[3-6]\\d|70|80)${G}\\d{3,4}${G}\\d{4}(?!\\d)`, 'g')],
     ['전화번호', /(?<![\d-])(?!(?:19|20)\d\d-(?:(?:19|20)\d\d|(?:0[1-9]|1[0-2])[0-3]\d)(?!\d))\d{4}-\d{4}(?![\d-])/g], // a number inside the office, or 1588-0000. Not two years, not a year and a day
     ['계좌번호', /(?<![\d-])(?:\d{2,6}-\d{2,6}-\d{2,7}(?:-\d{1,4})?|(?:(?:계좌(?:번호)?|(?:국민|신한|우리|하나|농협|기업|카카오뱅크|토스뱅크|케이뱅크|우체국|새마을|수협|신협|부산|대구|광주|전북|제주|경남|SC제일|씨티|IBK|KB|NH)(?:은행)?)\s*[:：]?\s*)\d[\d-]{9,18}\d)(?!\d)/g],
     ['도로명주소', /(?:[가-힣]{2,10}(?:특별시|광역시|특별자치시|도|특별자치도)\s+)?(?:[가-힣]{1,8}(?:시|군|구)\s+)?(?:[가-힣]{1,8}(?:읍|면)\s+)?[가-힣0-9]{2,12}(?:대로|\d*번길|(?<![\s(])길|(?<!으)로)\s+\d{1,5}(?:-\d{1,4})?(?:\s*(?:지하\s*)?\d{1,4}(?:층|호|동))?/g],
     ['지번주소', /(?:[가-힣]{2,10}(?:특별시|광역시|특별자치시|도|특별자치도)\s+)?(?:[가-힣]{1,8}(?:시|군|구)\s+)?[가-힣]{1,8}(?:읍|면|동|리|가)\s+(?:산\s*)?\d{1,4}(?:-\d{1,4})+(?:번지)?|(?:[가-힣]{1,8}(?:시|군|구)\s+)[가-힣]{1,8}(?:읍|면|동|리|가)\s+(?:산\s*)?\d{1,4}(?:-\d{1,4})?(?:번지)?/g],
-    ['보안 문구', /(?:비\s*공\s*개|대\s*외\s*비|내\s*부\s*결\s*재)/g]
+    ['보안 문구', /(?:비\s*공\s*개|대\s*외\s*비(?!용)|내\s*부\s*결\s*재)/g]
   ];
   const loose = (w, gap) => new RegExp([...w.replace(/\s+/g, '')].map(c => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join(gap), 'gi');
   function rules() {
@@ -24,6 +25,7 @@ window.shield = (() => {
   function maskValue(kind, raw) {
     const s = String(raw ?? '').trim();
     if (kind == '주민번호') return '******-*******';
+    if (kind == '사업자번호') { const d = s.replace(/\D/g, ''); return d.length == 10 ? `${d.slice(0, 3)}-**-*****` : '[사업자번호]'; }
     if (kind == '전화번호') {
       const d = s.replace(/\D/g, '');
       if (/^82/.test(d) && d.length >= 11) { const loc = '0' + d.slice(2); return `${loc.slice(0, 3)}-****-${loc.slice(-4)}`; }
@@ -76,6 +78,10 @@ window.shield = (() => {
     }
     return { found: found.filter((f, i) => found.findIndex(x => x.kind == f.kind && x.text == f.text) == i), masked: parts.join('') };
   }
+  // words that keep the whole text in the office, whatever 찌닝 presses. Everyday words (연극비, 공기밀도, 특징계산, 상징계, 대외비용, 극비용) are let through
+  const SECRET = ['대외비', '극비', '기밀', '비밀문서', '보안문서', '비공개문서', '인사기록', '징계', '감찰'], NOT = { 대외비: ['', '(?!용)'], 극비: ['(?<!연)', '(?!용)'], 기밀: ['(?<!공)', ''], 징계: ['(?<![특상])', ''] }, KINDS = SECRET.map(w => [w, new RegExp((NOT[w]?.[0] ?? '') + (w.length > 3 ? w.replace(/(문서|기록)$/, '\\s*$1') : w) + (NOT[w]?.[1] ?? '') + (w.length < 4 ? `|(?<![가-힣])${[...w].join('\\s+')}(?![가-힣]{2})` : ''))]);
+  const secret = text => KINDS.filter(([, re]) => re.test(String(text ?? ''))).map(([w]) => w), stop = (text, ok) => secret(text).length > 0 || !ok && scan(text).length > 0;
+  const noGo = text => { const w = secret(text); return w.length ? `'${w.join("', '")}' : 이 말이 있어서 AI에 보내지 않았어요.` : ''; };
   const scan = text => look(text).found, mask = text => { const r = look(text); return r.found.length ? r.masked : text; };
 
   // ---- 표기 점검 : how a public document writes dates, times, money, 붙임 and 끝, and words that have an easier one.
@@ -136,5 +142,5 @@ window.shield = (() => {
     if (form == '민원 답변') { const all = lines.join(' '), no = /불가(?:능|합니다|함)|기(?:가|는|에는)? (?:어렵|어려|곤란)|할 수 없(?:습니다|음|어)|거부|반려/.exec(all); if (no && !/이의신청|이의 신청|행정심판|행정소송|구제/.test(all)) add('민원 답변', no[0], '거부하는 이유와 구제절차 (예 : 이의신청)', '민원을 들어주지 않을 때는 함께 알려야 해요', '민원'); }
     return out;
   }
-  return { get, set, clear, scan, mask, polish, han, SRC, on: f => ears.push(f) };
+  return { get, set, clear, scan, secret, stop, noGo, SECRET, mask, polish, han, SRC, on: f => ears.push(f) };
 })();
