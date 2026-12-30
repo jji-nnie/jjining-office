@@ -44,7 +44,7 @@
 
   // ---- lists : rows stay in place, only what changed is redrawn
   const sync = (box, rows, make) => { const old = new Map([...box.children].map(e => [e.key, e])); rows.forEach((r, i) => { let e = old.get(r.id); if (!e) { e = make(r); e.key = r.id; } else old.delete(r.id); e.fill(r); if (box.children[i] != e) box.insertBefore(e, box.children[i] ?? null); }); for (const e of old.values()) e.remove(); };
-  const waitText = name => store.can(name) ? '' : store.S.status == 'auth' ? 'PC·모바일 자동 동기화를 위해 먼저 구글 로그인을 해 주세요.' : store.S.status == 'off' ? '저장 공간을 열 수 없어요. 새로고침하거나 로그인 상태를 확인해 주세요.' : store.S.status == 'slow' ? '아직 불러오지 못했어요. 인터넷 연결을 확인해 주세요.' : '불러오는 중이에요…';
+  const waitText = name => store.can(name) ? '' : store.S.status == 'auth' ? '비밀번호를 입력해 로그인해 주세요.' : store.S.status == 'off' ? '저장 공간을 열 수 없어요. 새로고침하거나 로그인 상태를 확인해 주세요.' : store.S.status == 'slow' ? '아직 불러오지 못했어요. 인터넷 연결을 확인해 주세요.' : '불러오는 중이에요…';
   const isExternal = () => !window.claude?.use || store.S.mode != 'claude';
   const aiNotice = () => isExternal() && M.S.claude != 'on' ? '외부 환경에서는 AI 서버 연동 후 사용할 수 있어요. 기존 기록 열람과 본체 기능(할 일·일정·복무·초과근무·메모·자기개발·백업)은 모두 정상 동작합니다.' : '';
   const moreBtn = col => {
@@ -1397,38 +1397,73 @@
     tb.querySelector('[aria-selected=true]')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
     $('body').replaceChildren(); $('body').scrollTop = 0; live = { deps: T[tab][1], draw: T[tab][2]($('body')) ?? (() => {}) }; live.draw(); if (!sheet.open) { sheet.showModal(); $('close').focus({ focusVisible: false }); if (!toast.hidden) sheet.append(toast); sheet.append(bell); }
   }
+  const mainEl = document.querySelector('main'), navEl = document.querySelector('nav');
+  const authGate = $('auth-gate'), authForm = $('auth-form'), authPw = $('auth-pw'), authSubmit = $('auth-submit'), authErr = $('auth-err');
+  let authBusy = false, wasLocked = false;
+  if (authForm && authPw && authSubmit) {
+    authForm.onsubmit = async e => {
+      e.preventDefault();
+      if (authBusy || !store.S.authConfigured) return;
+      const pw = authPw.value;
+      if (!pw) { authPw.focus(); return; }
+      authBusy = true;
+      authSubmit.disabled = true;
+      authSubmit.textContent = '확인하는 중…';
+      if (authErr) authErr.textContent = '';
+      const res = await store.signIn(pw);
+      authBusy = false;
+      authSubmit.disabled = !store.S.authConfigured;
+      authSubmit.textContent = '입장하기';
+      if (res?.ok) {
+        authPw.value = '';
+      } else {
+        if (authErr) authErr.textContent = res?.error || store.S.authError || '비밀번호가 맞지 않아요.';
+        authPw.select();
+        authPw.focus();
+      }
+    };
+  }
   function header() {
     const here = [M.S.claude == 'on' && '클로드', M.S.gemini == 'on' && '제미나이', M.S.gpt == 'on' && '챗GPT', M.S.notion == 'on' && '피클', M.S.gemini == 'on' && '버드'].filter(Boolean);
     const s = store.S;
-    $('state').replaceChildren(el('b', { textContent: M.S.claude == 'wait' ? '출근하는 중' : here.length ? here.join(', ') + ' 참석 중' : isExternal() ? (s.mode == 'supabase' ? (s.user ? '동기화 연결됨' : '로그인 필요') : '독립 웹앱 · 로컬 저장') : '모두 자리 비움' }));
-    const readyNote = s.mode == 'supabase'
-      ? 'Supabase 계정과 PC·모바일이 자동 동기화 중이에요. 적은 내용은 실시간으로 저장돼요.'
+    const locked = s.mode == 'api' && s.status == 'auth';
+    if (authGate) {
+      authGate.hidden = !locked;
+      if (mainEl) mainEl.hidden = locked;
+      if (navEl) navEl.hidden = locked;
+      if (locked) {
+        if (sheet.open) sheet.close();
+        if (authErr) authErr.textContent = s.authError || '';
+        if (authPw) authPw.disabled = !s.authConfigured || authBusy;
+        if (authSubmit) authSubmit.disabled = !s.authConfigured || authBusy;
+        if (!wasLocked && authPw && !authPw.disabled) setTimeout(() => authPw.focus(), 0);
+      } else if (wasLocked) {
+        requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+      }
+      wasLocked = locked;
+    }
+    $('state').replaceChildren(el('b', { textContent: M.S.claude == 'wait' ? '출근하는 중' : here.length ? here.join(', ') + ' 참석 중' : isExternal() ? (s.mode == 'api' ? (s.user ? '동기화 연결됨' : '로그인 필요') : '독립 웹앱 · 로컬 저장') : '모두 자리 비움' }));
+    const readyNote = s.mode == 'api'
+      ? '서버 DB와 PC·모바일이 자동 동기화 중이에요. 적은 내용은 바로 저장돼요.'
       : s.mode == 'local'
-        ? '이 브라우저에 자동 저장 중이에요. Supabase 환경변수를 연결하면 PC·모바일이 자동 동기화돼요.'
+        ? '이 브라우저에 자동 저장 중이에요. Vercel DB 환경변수를 연결하면 PC·모바일이 자동 동기화돼요.'
         : '하트가 뜬 물건을 누르면 기능 창이, 회의실의 비서를 누르면 그 비서의 앱이나 사이트가 열려요. 2층, 1층 표지를 누르면 그 층만 크게 보여요. 적은 내용은 저절로 저장돼요.';
     $('note').textContent = s.saving == 'failed' ? '아직 저장하지 못한 내용이 있어요. 이 화면을 닫지 말고 다시 시도해 주세요.' : {
       loading: '저장해 둔 내용을 불러오는 중이에요…',
-      auth: s.authError || 'PC·모바일 자동 동기화를 위해 구글 로그인을 해 주세요.',
+      auth: s.authError || '비밀번호를 입력해 로그인해 주세요.',
       slow: s.authError || '저장한 내용을 아직 불러오지 못했어요. 인터넷 연결을 확인해 주세요.',
       off: '저장 공간을 열 수 없어요. 새로고침하거나 로그인 상태를 확인해 주세요.',
       ready: readyNote
     }[s.status] ?? readyNote;
     const auth = $('authbar');
     if (auth) {
-      if (s.mode == 'supabase') {
+      if (s.mode == 'api' && s.user) {
         auth.hidden = false;
-        if (s.user) {
-          auth.replaceChildren(
-            el('span', { className: 'auth-u', textContent: s.user.email || s.user.name }),
-            btn('동기화', () => { store.refresh(); say('최신 데이터를 다시 불러왔어요.'); }),
-            btn('로그아웃', () => store.signOut())
-          );
-        } else {
-          auth.replaceChildren(
-            el('span', { className: 'auth-u', textContent: '본인 전용 동기화' }),
-            btn('Google 로그인', () => store.signInGoogle(), 'btn hot')
-          );
-        }
+        auth.replaceChildren(
+          el('span', { className: 'auth-u', textContent: 'PC·모바일 자동 동기화' }),
+          btn('동기화', async () => { await store.refresh(); say('최신 데이터를 동기화했어요.'); }),
+          btn('로그아웃', () => store.signOut())
+        );
       } else {
         auth.hidden = true;
         auth.replaceChildren();

@@ -1,0 +1,9 @@
+{
+  "name": "jjining-office",
+  "version": "2.0.0",
+  "private": true,
+  "description": "찌닝 오피스 - Vercel Serverless API + Postgres 기반 개인 업무·생활 오피스",
+  "dependencies": {
+    "pg": "^8.13.1"
+  }
+}

@@ -1,4 +1,4 @@
-// 찌닝 오피스 저장소 어댑터 : claude.ai DB / Supabase (Auth + RLS + Realtime) / 로컬 브라우저(localStorage) 자동 전환
+// 찌닝 오피스 저장소 어댑터 : claude.ai DB / 같은 도메인 Vercel API(/api/auth, /api/docs) / 로컬 브라우저(localStorage) 자동 전환
 // One document per item. Nothing is written before the database has answered, so an unread document is never replaced.
 window.store = (() => {
   const CAPPED = ['meetings', 'jobs', 'team'];
@@ -6,22 +6,26 @@ window.store = (() => {
   const LISTS = ['todo', 'goal', 'books', 'study', 'meetings', 'jobs', 'skills', 'team', 'plan', 'memos', 'games', 'lang', 'phrases', 'runs', 'projects', 'leaves'];
   const ALL_COLS = ['home', ...LISTS];
   const LOCAL_KEY = 'jjining-office-local-v1';
-  const SUPABASE_CDN = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js';
+  const POLL_INTERVAL_MS = 15000;
+  const FOCUS_DEBOUNCE_MS = 2000;
 
   const ears = [];
   const rows = Object.fromEntries(ALL_COLS.map(n => [n, new Map()]));
   const older = Object.fromEntries(CAPPED.map(n => [n, new Map()])); // claude 모드에서 loadMore로 불러온 과거 기록
-  const moreState = Object.fromEntries(CAPPED.map(n => [n, { has: false, busy: false, cursor: Infinity, limit: PAGE_SIZE }]));
+  const moreState = Object.fromEntries(CAPPED.map(n => [n, { has: false, busy: false, cursor: Infinity, cursorId: '', limit: PAGE_SIZE }]));
   const sure = new Set();
   const jobs = new Map();
-  const S = { status: 'loading', saving: 'idle', mode: 'loading', user: null, authError: '' };
+  const S = { status: 'loading', saving: 'idle', mode: 'loading', user: null, authError: '', authConfigured: true };
 
-  let adapter = null; // 'claude' | 'supabase' | 'local'
+  let adapter = null; // 'claude' | 'api' | 'local'
   let where = {}; // claude.ai collection refs
-  let sb = null; // supabase client
-  let sbChannel = null;
   let localCache = null; // local mode full store { home: {}, ... }
   let filling = false;
+  let syncState = { maxUpdated: '', total: -1 };
+  let pollTimer = null;
+  let pollInFlight = false;
+  let lastPollAt = 0;
+  let syncListenersBound = false;
 
   const tell = name => ears.forEach(f => { try { f(name); } catch {} });
   const status = s => { if (S.status != s) { S.status = s; tell('status'); } };
@@ -31,12 +35,13 @@ window.store = (() => {
     for (const n of ALL_COLS) rows[n] = new Map();
     for (const n of CAPPED) {
       older[n] = new Map();
-      moreState[n] = { has: false, busy: false, cursor: Infinity, limit: PAGE_SIZE };
+      moreState[n] = { has: false, busy: false, cursor: Infinity, cursorId: '', limit: PAGE_SIZE };
     }
     sure.clear();
+    syncState = { maxUpdated: '', total: -1 };
   }
 
-  // ---- LocalStorage 어댑터 (Supabase 미연결 시 로컬 테스트 및 오프라인 안전 폴백)
+  // ---- LocalStorage 어댑터 (환경변수 미설정 로컬 환경 및 오프라인 안전 폴백)
   function readLocalStore() {
     if (localCache) return localCache;
     const base = Object.fromEntries(ALL_COLS.map(n => [n, {}]));
@@ -66,16 +71,199 @@ window.store = (() => {
     rows[col] = new Map(slice.map(([id, d]) => [id, deepClone(d)]));
     moreState[col].has = sorted.length > slice.length;
     moreState[col].cursor = slice.length ? Math.min(...slice.map(([, d]) => d?.at ?? Infinity)) : Infinity;
+    moreState[col].cursorId = slice.length ? slice[slice.length - 1][0] : '';
     sure.add(col);
   }
   function startLocal() {
+    stopPolling();
     adapter = 'local';
     S.mode = 'local';
     S.user = null;
+    S.authError = '';
     clearMemory();
     for (const n of ALL_COLS) hydrateLocal(n);
     status('ready');
     for (const n of ALL_COLS) tell(n);
+  }
+
+  // ---- 같은 도메인 API 호출 헬퍼
+  async function apiRequest(path, opts = {}) {
+    const headers = { ...(opts.headers || {}) };
+    if (opts.body !== undefined && !headers['Content-Type']) {
+      headers['Content-Type'] = 'application/json';
+    }
+    const res = await fetch(path, {
+      method: opts.method || 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers,
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined
+    });
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    const json = ct.includes('json') ? await res.json().catch(() => null) : null;
+    return { ok: res.ok, status: res.status, json };
+  }
+
+  function handleUnauthorized(msg) {
+    stopPolling();
+    jobs.clear();
+    S.saving = 'idle';
+    S.user = null;
+    S.authError = msg || '다시 로그인해 주세요.';
+    clearMemory();
+    status('auth');
+    tell('saving');
+  }
+
+  function limitsQuery() {
+    return CAPPED.map(c => `${c}:${Math.max(PAGE_SIZE, moreState[c]?.limit || PAGE_SIZE)}`).join(',');
+  }
+
+  function applyPendingOverlay(col) {
+    for (const job of jobs.values()) if (job.name == col) {
+      const w = job.next ?? job.now;
+      if (!w) continue;
+      if (w.data) rows[col].set(job.id, w.data); else rows[col].delete(job.id);
+    }
+  }
+
+  function applyServerSnapshot(payload, notifyOnlyChanged = false) {
+    const docs = payload?.docs || {};
+    const more = payload?.more || {};
+    const changedCols = [];
+
+    for (const col of ALL_COLS) {
+      const incoming = docs[col] || {};
+      const nextMap = new Map(Object.entries(incoming));
+      const prevMap = rows[col];
+      let changed = !sure.has(col) || prevMap.size !== nextMap.size;
+      if (!changed) {
+        for (const [id, val] of nextMap) {
+          if (!prevMap.has(id) || JSON.stringify(prevMap.get(id)) !== JSON.stringify(val)) {
+            changed = true;
+            break;
+          }
+        }
+      }
+      rows[col] = nextMap;
+      applyPendingOverlay(col);
+      sure.add(col);
+      if (CAPPED.includes(col) && more[col]) {
+        const m = more[col];
+        moreState[col] = {
+          has: !!m.has,
+          busy: false,
+          cursor: Number.isFinite(Number(m.cursorAt)) ? Number(m.cursorAt) : Infinity,
+          cursorId: String(m.cursorId || ''),
+          limit: Math.max(PAGE_SIZE, Number(m.limit) || PAGE_SIZE)
+        };
+      }
+      if (!notifyOnlyChanged || changed) changedCols.push(col);
+    }
+
+    if (payload?.sync && typeof payload.sync === 'object') {
+      syncState = {
+        maxUpdated: String(payload.sync.maxUpdated || ''),
+        total: Number.isFinite(Number(payload.sync.total)) ? Number(payload.sync.total) : -1
+      };
+    }
+
+    for (const col of changedCols) tell(col);
+  }
+
+  function stopPolling() {
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  function bindSyncListeners() {
+    if (syncListenersBound) return;
+    syncListenersBound = true;
+    const trigger = () => {
+      if (document.hidden || adapter != 'api' || !S.user || jobs.size || filling) return;
+      if (Date.now() - lastPollAt < FOCUS_DEBOUNCE_MS) return;
+      pollSync(false);
+    };
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) trigger(); });
+    window.addEventListener('focus', trigger);
+    window.addEventListener('online', () => {
+      if (adapter == 'api' && S.user && !jobs.size && !filling) pollSync(true);
+    });
+  }
+
+  function startPolling() {
+    stopPolling();
+    bindSyncListeners();
+    pollTimer = setInterval(() => {
+      if (document.hidden || adapter != 'api' || !S.user || jobs.size || filling || pollInFlight) return;
+      pollSync(false);
+    }, POLL_INTERVAL_MS);
+  }
+
+  async function loadApiInit(silent = false) {
+    const late = !silent ? setTimeout(() => { if (S.status == 'loading') status('slow'); }, 10000) : null;
+    pollInFlight = true;
+    lastPollAt = Date.now();
+    try {
+      const r = await apiRequest(`./api/docs?action=init&limits=${encodeURIComponent(limitsQuery())}`);
+      if (late) clearTimeout(late);
+      if (r.status === 401) {
+        handleUnauthorized('비밀번호를 입력해 로그인해 주세요.');
+        return false;
+      }
+      if (!r.ok || !r.json) {
+        if (!silent) {
+          S.authError = '데이터를 불러오지 못했어요. 잠시 뒤에 다시 시도해 주세요.';
+          status('slow');
+        }
+        return false;
+      }
+      applyServerSnapshot(r.json, silent);
+      if (!silent) status('ready');
+      startPolling();
+      return true;
+    } catch {
+      if (late) clearTimeout(late);
+      if (!silent) {
+        S.authError = '서버에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.';
+        status('slow');
+      }
+      return false;
+    } finally {
+      pollInFlight = false;
+    }
+  }
+
+  async function pollSync(force = false) {
+    if (adapter != 'api' || !S.user || pollInFlight || jobs.size || filling) return false;
+    if (force || syncState.total < 0) return loadApiInit(true);
+    pollInFlight = true;
+    lastPollAt = Date.now();
+    try {
+      const qs = new URLSearchParams({
+        action: 'sync',
+        since: syncState.maxUpdated,
+        total: String(syncState.total),
+        limits: limitsQuery()
+      });
+      const r = await apiRequest(`./api/docs?${qs.toString()}`);
+      if (r.status === 401) {
+        handleUnauthorized('세션이 만료되었어요. 비밀번호를 다시 입력해 주세요.');
+        return false;
+      }
+      if (!r.ok || !r.json) return false;
+      if (r.json.changed) {
+        applyServerSnapshot(r.json, true);
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    } finally {
+      pollInFlight = false;
+    }
   }
 
   // ---- 공통 쓰기 큐 (어댑터별 실제 저장 함수 호출)
@@ -84,20 +272,23 @@ window.store = (() => {
       const ref = where[col].doc(id);
       return data ? ref.set(data) : ref.delete();
     }
-    if (adapter == 'supabase') {
-      const uid = S.user?.id;
-      if (!uid || !sb) throw { code: 'unauthenticated' };
-      if (data) {
-        const at = Number.isFinite(data.at) ? Math.round(data.at) : Date.now();
-        const search_text = JSON.stringify(data).slice(0, 12000);
-        const { error } = await sb.from('office_docs').upsert({
-          user_id: uid, col, doc_id: id, at, data, search_text, updated_at: new Date().toISOString()
-        }, { onConflict: 'user_id,col,doc_id' });
-        if (error) throw error;
-      } else {
-        const { error } = await sb.from('office_docs').delete()
-          .eq('user_id', uid).eq('col', col).eq('doc_id', id);
-        if (error) throw error;
+    if (adapter == 'api') {
+      if (!S.user) throw { code: 'unauthenticated' };
+      const r = data
+        ? await apiRequest('./api/docs', { method: 'PUT', body: { col, id, data } })
+        : await apiRequest(`./api/docs?col=${encodeURIComponent(col)}&id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+      if (r.status === 401) {
+        handleUnauthorized('세션이 만료되었어요. 비밀번호를 다시 입력해 주세요.');
+        throw { code: 'unauthenticated' };
+      }
+      if (!r.ok) {
+        throw { code: r.status === 429 ? 'rate_limited' : r.status >= 500 ? 'unavailable' : 'aborted' };
+      }
+      if (r.json?.sync && jobs.size <= 1) {
+        syncState = {
+          maxUpdated: String(r.json.sync.maxUpdated || ''),
+          total: Number.isFinite(Number(r.json.sync.total)) ? Number(r.json.sync.total) : syncState.total
+        };
       }
       return;
     }
@@ -116,7 +307,10 @@ window.store = (() => {
     while (job.next) {
       const { data } = job.next; job.now = job.next; job.next = null;
       try { await persistDoc(job.name, job.id, data); job.now = null; }
-      catch (e) { job.next ??= job.now; job.now = null; job.busy = false; job.failed = true; S.saving = 'failed'; tell('saving'); return; }
+      catch (e) {
+        if (e?.code === 'unauthenticated') { job.busy = false; return; }
+        job.next ??= job.now; job.now = null; job.busy = false; job.failed = true; S.saving = 'failed'; tell('saving'); return;
+      }
     }
     jobs.delete(job.key);
     if (![...jobs.values()].some(j => j.failed)) S.saving = jobs.size ? 'busy' : 'saved';
@@ -167,183 +361,47 @@ window.store = (() => {
     }, () => { clearTimeout(late); sure.delete(name); status('off'); });
   }
 
-  // ---- Adapter 2: Supabase (Auth + RLS + Realtime)
-  async function loadConfig() {
-    const cfg = window.__OFFICE_CONFIG__;
-    if (cfg && typeof cfg == 'object') return cfg;
-    try {
-      const res = await fetch('./api/config', { cache: 'no-store' });
-      if (res.ok && (res.headers.get('content-type') || '').includes('json')) {
-        const j = await res.json();
-        window.__OFFICE_CONFIG__ = j;
-        return j;
-      }
-    } catch {}
-    return {};
-  }
-
-  function loadSupabaseSdk() {
-    if (window.supabase?.createClient) return Promise.resolve(window.supabase);
-    return new Promise((resolve, reject) => {
-      const s = document.createElement('script');
-      s.src = SUPABASE_CDN;
-      s.async = true;
-      s.onload = () => window.supabase?.createClient ? resolve(window.supabase) : reject(new Error('supabase_sdk_missing'));
-      s.onerror = () => reject(new Error('supabase_sdk_load_failed'));
-      document.head.appendChild(s);
-    });
-  }
-
-  async function fetchSupabaseCollection(col, uid) {
-    if (!CAPPED.includes(col)) {
-      const allDocs = new Map();
-      const CHUNK = 1000;
-      for (let from = 0; ; from += CHUNK) {
-        const { data, error } = await sb.from('office_docs')
-          .select('doc_id, data')
-          .eq('user_id', uid)
-          .eq('col', col)
-          .range(from, from + CHUNK - 1);
-        if (error) throw error;
-        for (const r of (data ?? [])) allDocs.set(r.doc_id, r.data);
-        if (!data || data.length < CHUNK) break;
-      }
-      rows[col] = allDocs;
-      sure.add(col);
-      return;
-    }
-    const { data, error } = await sb.from('office_docs')
-      .select('doc_id, at, data')
-      .eq('user_id', uid)
-      .eq('col', col)
-      .order('at', { ascending: false })
-      .limit(PAGE_SIZE + 1);
-    if (error) throw error;
-    const list = data ?? [];
-    const hasMore = list.length > PAGE_SIZE;
-    const page = hasMore ? list.slice(0, PAGE_SIZE) : list;
-    const map = new Map();
-    for (const r of page) map.set(r.doc_id, r.data);
-    rows[col] = map;
-    moreState[col] = {
-      has: hasMore,
-      busy: false,
-      cursor: page.length ? Math.min(...page.map(r => Number.isFinite(r.at) ? r.at : (r.data?.at ?? Infinity))) : Infinity,
-      limit: PAGE_SIZE
-    };
-    sure.add(col);
-  }
-
-  function applyPendingOverlay(col) {
-    for (const job of jobs.values()) if (job.name == col) {
-      const w = job.next ?? job.now;
-      if (!w) continue;
-      if (w.data) rows[col].set(job.id, w.data); else rows[col].delete(job.id);
-    }
-  }
-
-  function stopSupabaseRealtime() {
-    if (sbChannel && sb) {
-      try { sb.removeChannel(sbChannel); } catch {}
-    }
-    sbChannel = null;
-  }
-
-  function startSupabaseRealtime(uid) {
-    stopSupabaseRealtime();
-    if (!sb) return;
-    sbChannel = sb.channel('office-sync-' + uid)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'office_docs', filter: `user_id=eq.${uid}` }, payload => {
-        const rec = payload.eventType == 'DELETE' ? payload.old : payload.new;
-        const col = rec?.col, id = rec?.doc_id;
-        if (!col || !id || !rows[col]) return;
-        if (jobs.has(col + '/' + id)) return; // 로컬에서 방금 쓴 작업이 진행 중이면 충돌 방지
-        if (payload.eventType == 'DELETE') rows[col].delete(id);
-        else if (rec.data) rows[col].set(id, rec.data);
-        tell(col);
-      })
-      .subscribe();
-  }
-
-  async function syncSupabaseAll(uid) {
-    const late = setTimeout(() => { if (S.status == 'loading') status('slow'); }, 10000);
-    try {
-      await Promise.all(ALL_COLS.map(async col => {
-        await fetchSupabaseCollection(col, uid);
-        applyPendingOverlay(col);
-        tell(col);
-      }));
-      clearTimeout(late);
-      status('ready');
-      startSupabaseRealtime(uid);
-    } catch (e) {
-      clearTimeout(late);
-      S.authError = e?.message || '데이터를 불러오지 못했어요.';
-      status('slow');
-    }
-  }
-
-  async function initSupabase(url, anonKey) {
-    adapter = 'supabase';
-    S.mode = 'supabase';
-    const sdk = await loadSupabaseSdk();
-    sb = sdk.createClient(url, anonKey, {
-      auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
-    });
-    const onSession = async session => {
-      const user = session?.user;
-      if (!user) {
-        stopSupabaseRealtime();
-        S.user = null;
-        clearMemory();
-        status('auth');
-        return;
-      }
-      const sameUser = S.user?.id === user.id && sure.size === ALL_COLS.length;
-      S.user = { id: user.id, email: user.email || '', name: user.user_metadata?.full_name || user.email || '' };
-      S.authError = '';
-      if (!sameUser) {
-        clearMemory();
-        status('loading');
-        await syncSupabaseAll(user.id);
-      } else {
-        tell('status');
-      }
-    };
-    const { data: { session } } = await sb.auth.getSession();
-    await onSession(session);
-    sb.auth.onAuthStateChange((_ev, nextSession) => { onSession(nextSession); });
-    document.addEventListener('visibilitychange', () => {
-      if (!document.hidden && adapter == 'supabase' && S.user?.id && !jobs.size && !filling) syncSupabaseAll(S.user.id);
-    });
-    window.addEventListener('online', () => {
-      if (adapter == 'supabase' && S.user?.id && !jobs.size && !filling) syncSupabaseAll(S.user.id);
-    });
-  }
-
-  async function signInGoogle() {
-    if (adapter != 'supabase' || !sb) return false;
+  // ---- 비밀번호 로그인 / 로그아웃 / 수동 동기화
+  async function signIn(password) {
+    if (adapter != 'api') return { ok: false, error: '서버 동기화 모드가 아니에요.' };
     S.authError = '';
-    const { error } = await sb.auth.signInWithOAuth({
-      provider: 'google',
-      options: { redirectTo: window.location.origin + window.location.pathname }
-    });
-    if (error) { S.authError = error.message; tell('status'); return false; }
-    return true;
+    try {
+      const r = await apiRequest('./api/auth', { method: 'POST', body: { password: String(password || '') } });
+      if (!r.ok || !r.json?.authenticated) {
+        const msg = r.json?.error || '비밀번호가 맞지 않아요.';
+        S.authError = msg;
+        tell('status');
+        return { ok: false, error: msg };
+      }
+      S.user = { authenticated: true };
+      S.authError = '';
+      clearMemory();
+      status('loading');
+      await loadApiInit(false);
+      return { ok: true };
+    } catch {
+      const msg = '로그인 요청을 보내지 못했어요. 인터넷 연결을 확인해 주세요.';
+      S.authError = msg;
+      tell('status');
+      return { ok: false, error: msg };
+    }
   }
 
   async function signOut() {
-    if (adapter != 'supabase' || !sb) return false;
-    stopSupabaseRealtime();
-    await sb.auth.signOut();
+    if (adapter != 'api') return false;
+    stopPolling();
+    try { await apiRequest('./api/auth', { method: 'POST', body: { action: 'logout' } }); } catch {}
+    jobs.clear();
+    S.saving = 'idle';
     S.user = null;
+    S.authError = '';
     clearMemory();
     status('auth');
     return true;
   }
 
   async function refresh() {
-    if (adapter == 'supabase' && S.user?.id) return syncSupabaseAll(S.user.id);
+    if (adapter == 'api' && S.user) return loadApiInit(true);
     if (adapter == 'local') { for (const n of ALL_COLS) { hydrateLocal(n); tell(n); } }
   }
 
@@ -375,23 +433,27 @@ window.store = (() => {
         const nextMin = [...rows[name].values()].reduce((a, d) => Math.min(a, d?.at ?? a), Infinity);
         st.has = snap.docs.length > PAGE_SIZE && (fresh > 0 || nextMin < curMin);
         st.cursor = nextMin;
-      } else if (adapter == 'supabase' && sb && S.user?.id) {
-        const curMin = Number.isFinite(st.cursor) ? st.cursor : [...rows[name].values()].reduce((a, d) => Math.min(a, d?.at ?? a), Infinity);
-        const { data, error } = await sb.from('office_docs')
-          .select('doc_id, at, data')
-          .eq('user_id', S.user.id)
-          .eq('col', name)
-          .lte('at', curMin)
-          .order('at', { ascending: false })
-          .limit(PAGE_SIZE + 20);
-        if (error) throw error;
-        const unseen = (data ?? []).filter(r => !rows[name].has(r.doc_id));
-        const take = unseen.slice(0, PAGE_SIZE);
-        for (const r of take) rows[name].set(r.doc_id, r.data);
-        added = take.length;
-        const nextMin = take.length ? Math.min(...take.map(r => Number.isFinite(r.at) ? r.at : (r.data?.at ?? Infinity))) : curMin;
-        st.cursor = nextMin;
-        st.has = unseen.length > PAGE_SIZE || ((data?.length ?? 0) >= PAGE_SIZE + 20 && nextMin < curMin);
+      } else if (adapter == 'api' && S.user) {
+        const qs = new URLSearchParams({ action: 'more', col: name, limit: String(PAGE_SIZE) });
+        if (Number.isFinite(st.cursor)) qs.set('beforeAt', String(st.cursor));
+        if (st.cursorId) qs.set('beforeId', st.cursorId);
+        const r = await apiRequest(`./api/docs?${qs.toString()}`);
+        if (r.status === 401) {
+          handleUnauthorized('세션이 만료되었어요. 비밀번호를 다시 입력해 주세요.');
+          return 0;
+        }
+        if (r.ok && Array.isArray(r.json?.items)) {
+          for (const item of r.json.items) {
+            if (!rows[name].has(item.id)) {
+              rows[name].set(item.id, item.data);
+              added++;
+            }
+          }
+          st.has = !!r.json.hasMore;
+          if (Number.isFinite(Number(r.json.cursorAt))) st.cursor = Number(r.json.cursorAt);
+          if (r.json.cursorId) st.cursorId = String(r.json.cursorId);
+          st.limit = Math.max(st.limit + PAGE_SIZE, rows[name].size);
+        }
       }
     } finally {
       st.busy = false;
@@ -420,21 +482,21 @@ window.store = (() => {
       if (found.length) for (const col of new Set(found.map(x => x.col))) tell(col);
       return found;
     }
-    if (adapter == 'supabase' && sb && S.user?.id) {
+    if (adapter == 'api' && S.user) {
       const targetCols = cols.filter(c => CAPPED.includes(c) && moreState[c]?.has);
       if (!targetCols.length) return [];
       try {
-        const { data, error } = await sb.from('office_docs')
-          .select('col, doc_id, data')
-          .eq('user_id', S.user.id)
-          .in('col', targetCols)
-          .ilike('search_text', `%${q.replace(/[%_]/g, '')}%`)
-          .limit(50);
-        if (!error && Array.isArray(data)) {
-          for (const r of data) {
-            if (!rows[r.col]?.has(r.doc_id)) {
-              rows[r.col].set(r.doc_id, r.data);
-              found.push({ col: r.col, id: r.doc_id, data: r.data });
+        const qs = new URLSearchParams({ action: 'search', q, cols: targetCols.join(',') });
+        const r = await apiRequest(`./api/docs?${qs.toString()}`);
+        if (r.status === 401) {
+          handleUnauthorized('세션이 만료되었어요. 비밀번호를 다시 입력해 주세요.');
+          return [];
+        }
+        if (r.ok && Array.isArray(r.json?.items)) {
+          for (const item of r.json.items) {
+            if (rows[item.col] && !rows[item.col].has(item.id)) {
+              rows[item.col].set(item.id, item.data);
+              found.push({ col: item.col, id: item.id, data: item.data });
             }
           }
           if (found.length) for (const col of new Set(found.map(x => x.col))) tell(col);
@@ -460,16 +522,26 @@ window.store = (() => {
           return;
         }
       }
-      const cfg = await loadConfig();
-      const sbUrl = String(cfg?.SUPABASE_URL || cfg?.supabaseUrl || '').trim();
-      const sbKey = String(cfg?.SUPABASE_ANON_KEY || cfg?.supabaseAnonKey || '').trim();
-      if (sbUrl && sbKey && !/YOUR_PROJECT_ID|YOUR_SUPABASE/i.test(sbUrl + sbKey)) {
-        try {
-          await initSupabase(sbUrl, sbKey);
-          return;
-        } catch (e) {
-          S.authError = 'Supabase 연결에 실패해 로컬 모드로 열었어요.';
+      if (location.protocol === 'file:') {
+        startLocal();
+        return;
+      }
+      const r = await apiRequest('./api/auth');
+      if (r.ok && r.json && r.json.mode === 'api' && r.json.configured) {
+        adapter = 'api';
+        S.mode = 'api';
+        S.authConfigured = r.json.authConfigured !== false;
+        if (r.json.authenticated) {
+          S.user = { authenticated: true };
+          S.authError = '';
+          await loadApiInit(false);
+        } else {
+          S.user = null;
+          S.authError = r.json.error || '';
+          clearMemory();
+          status('auth');
         }
+        return;
       }
       startLocal();
     } catch {
@@ -484,21 +556,20 @@ window.store = (() => {
     if (jobs.size) throw 'saving';
     if (sure.size != ALL_COLS.length) throw 'loading';
     if (adapter == 'local') return deepClone(readLocalStore());
-    const out = {};
-    if (adapter == 'supabase' && sb && S.user?.id) {
-      for (const n of ALL_COLS) out[n] = {};
-      const CHUNK = 1000;
-      for (let from = 0; ; from += CHUNK) {
-        const { data, error } = await sb.from('office_docs')
-          .select('col, doc_id, data')
-          .eq('user_id', S.user.id)
-          .range(from, from + CHUNK - 1);
-        if (error) throw error;
-        for (const r of (data ?? [])) if (out[r.col]) out[r.col][r.doc_id] = r.data;
-        if (!data || data.length < CHUNK) break;
+    if (adapter == 'api' && S.user) {
+      const r = await apiRequest('./api/docs?action=all');
+      if (r.status === 401) {
+        handleUnauthorized('세션이 만료되었어요. 비밀번호를 다시 입력해 주세요.');
+        throw { code: 'unauthenticated' };
+      }
+      if (!r.ok || !r.json?.docs) throw { code: 'unavailable' };
+      const out = Object.fromEntries(ALL_COLS.map(n => [n, {}]));
+      for (const n of ALL_COLS) {
+        if (r.json.docs[n] && typeof r.json.docs[n] == 'object') out[n] = r.json.docs[n];
       }
       return out;
     }
+    const out = {};
     for (const [name, map] of Object.entries(rows)) {
       const all = new Map(map);
       if (CAPPED.includes(name) && (moreState[name]?.has || map.size >= PAGE_SIZE)) {
@@ -516,6 +587,44 @@ window.store = (() => {
     return out;
   }
 
+  function chunkBatch(list, maxItems = 50, maxBytes = 1200000) {
+    const chunks = [];
+    let cur = [];
+    let curBytes = 0;
+    for (const x of list) {
+      const est = JSON.stringify({ col: x.name, id: x.id, data: x.data }).length + 4;
+      if (cur.length && (cur.length >= maxItems || curBytes + est > maxBytes)) {
+        chunks.push(cur);
+        cur = [];
+        curBytes = 0;
+      }
+      cur.push(x);
+      curBytes += est;
+    }
+    if (cur.length) chunks.push(cur);
+    return chunks;
+  }
+
+  async function sendBatch(items) {
+    const r = await apiRequest('./api/docs', {
+      method: 'POST',
+      body: { action: 'batch', items }
+    });
+    if (r.status === 401) {
+      handleUnauthorized('세션이 만료되었어요. 비밀번호를 다시 입력해 주세요.');
+      throw { code: 'unauthenticated' };
+    }
+    if (!r.ok) {
+      throw { code: r.status === 429 ? 'rate_limited' : r.status >= 500 ? 'unavailable' : 'aborted' };
+    }
+    if (r.json?.sync) {
+      syncState = {
+        maxUpdated: String(r.json.sync.maxUpdated || ''),
+        total: Number.isFinite(Number(r.json.sync.total)) ? Number(r.json.sync.total) : syncState.total
+      };
+    }
+  }
+
   async function putAll(list, step) { // all of it, or back to how it was
     if (filling || jobs.size) throw { back: true };
     filling = true;
@@ -530,24 +639,50 @@ window.store = (() => {
       }
     };
     try {
-      for (const x of list) {
-        done.push(x);
-        await slow(() => persistDoc(x.name, x.id, x.data));
-        rows[x.name].set(x.id, deepClone(x.data));
-        step?.(done.length, list.length);
+      if (adapter == 'api') {
+        const chunks = chunkBatch(list);
+        for (const chunk of chunks) {
+          await slow(() => sendBatch(chunk.map(x => ({ col: x.name, id: x.id, data: x.data }))));
+          for (const x of chunk) {
+            done.push(x);
+            rows[x.name].set(x.id, deepClone(x.data));
+          }
+          step?.(done.length, list.length);
+        }
+        await loadApiInit(true);
+      } else {
+        for (const x of list) {
+          done.push(x);
+          await slow(() => persistDoc(x.name, x.id, x.data));
+          rows[x.name].set(x.id, deepClone(x.data));
+          step?.(done.length, list.length);
+        }
+        if (adapter == 'local') for (const n of ALL_COLS) hydrateLocal(n);
+        for (const n of new Set(list.map(x => x.name))) tell(n);
       }
-      if (adapter == 'local') for (const n of ALL_COLS) hydrateLocal(n);
-      for (const n of new Set(list.map(x => x.name))) tell(n);
     } catch (e) {
       let back = true;
-      for (const x of done.reverse()) {
-        try {
-          await slow(() => persistDoc(x.name, x.id, x.old ?? null));
-          if (x.old) rows[x.name].set(x.id, deepClone(x.old)); else rows[x.name].delete(x.id);
-        } catch { back = false; }
+      if (adapter == 'api') {
+        const revChunks = chunkBatch(done.slice().reverse().map(x => ({ name: x.name, id: x.id, data: x.old ?? null })));
+        for (const chunk of revChunks) {
+          try {
+            await slow(() => sendBatch(chunk.map(x => ({ col: x.name, id: x.id, data: x.data }))));
+            for (const x of chunk) {
+              if (x.data) rows[x.name].set(x.id, deepClone(x.data)); else rows[x.name].delete(x.id);
+            }
+          } catch { back = false; }
+        }
+        await loadApiInit(true);
+      } else {
+        for (const x of done.reverse()) {
+          try {
+            await slow(() => persistDoc(x.name, x.id, x.old ?? null));
+            if (x.old) rows[x.name].set(x.id, deepClone(x.old)); else rows[x.name].delete(x.id);
+          } catch { back = false; }
+        }
+        if (adapter == 'local') for (const n of ALL_COLS) hydrateLocal(n);
+        for (const n of new Set(done.map(x => x.name))) tell(n);
       }
-      if (adapter == 'local') for (const n of ALL_COLS) hydrateLocal(n);
-      for (const n of new Set(done.map(x => x.name))) tell(n);
       throw { back, code: e?.code };
     } finally {
       filling = false;
@@ -568,7 +703,7 @@ window.store = (() => {
     hasMore: name => !!moreState[name]?.has,
     loadingMore: name => !!moreState[name]?.busy,
     loadMore, searchExtra,
-    signInGoogle, signOut, refresh,
+    signIn, signOut, refresh,
     retry() { for (const j of jobs.values()) if (j.failed) { j.failed = false; push(j); } }
   };
 })();

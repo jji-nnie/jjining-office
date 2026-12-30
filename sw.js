@@ -1,5 +1,5 @@
 // 찌닝 오피스 PWA 서비스워커 : 업데이트 캐시 안전 처리 (HTML/JS/CSS Network-First, API/인증 캐시 제외)
-const CACHE_NAME = 'jjining-office-v2027-1';
+const CACHE_NAME = 'jjining-office-v2027-2';
 const APP_SHELL = [
   './',
   './index.html',
@@ -41,7 +41,7 @@ self.addEventListener('fetch', event => {
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
-  // 외부 API, Supabase, 인증, 동적 /api/ 엔드포인트는 절대 캐시하지 않음
+  // 외부 오리진 및 동적 /api/ 엔드포인트(인증/문서 API)는 절대 캐시하지 않음
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/')) return;
 
