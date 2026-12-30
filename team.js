@@ -46,7 +46,9 @@ ${extra ? extra + '\n' : ''}${today()}\n${COMMON}`;
         execute: async i => { const law = String(i.law), at = String(i.article), text = await call('get_law_text', { lawName: law, jo: at }); if (M.articled(text)) { const name = /법령명\s*:\s*(.+)/.exec(text)?.[1].trim() ?? law, l = `「${name}」 ${at}`; if (!laws.includes(l)) laws.push(l); } return text.slice(0, 5000); } }
     ];
   }
+  const checkSend = (text, who = 'claude') => window.aiGuard?.canSend?.(text, { who, channel: 'team' }) ?? { ok: true, text };
   async function write(who, prompt, part, now, i) {
+    const checked = checkSend(prompt, who); if (!checked.ok) throw { told: checked.reason }; prompt = checked.text;
     const k = kind(part), me = M.NAME[who], laws = [], show = t => { now.text[i] = t; tell('text'); };
     if (who != 'claude' || !k) return { text: await M.solo(who, prompt, solo(me, part, k && HOW[k](false)), now.ctrl.signal, show) };
     if (k == 'web') { const yes = await M.canSearch(), out = await M.think(prompt, solo(me, part, HOW.web(yes)), now.ctrl.signal, show, yes ? { webSearch: true } : {}); return { text: out.text, sources: (out.sources ?? []).filter(s => /^https?:\/\//.test(s?.url)).slice(0, 10).map(s => ({ url: s.url, title: String(s.title || s.url).slice(0, 120) })) }; }
@@ -56,7 +58,7 @@ ${extra ? extra + '\n' : ''}${today()}\n${COMMON}`;
   // ---- the work, step by step. Every finished step is saved, so it can go on from there
   async function go(id) {
     let j = store.get('team', id); if (!j || run.has(id)) return; const ctrl = new AbortController(), now = { id, ctrl, text: {}, on: new Set(), step: 'parts', stopped: false, stop() { now.stopped = true; ctrl.abort(); tell(); } }, why = {}; run.set(id, now); errors.delete(id); tell(); let came = false;
-    const fresh = () => { const x = store.get('team', id); if (!x || now.stopped) throw {}; return x; }, claude = (ask, step) => { now.step = step; now.text = {}; tell(); return M.solo('claude', ask(j), J.rule('클로드', '업무보고') + JOIN, ctrl.signal, t => { now.text.end = t; tell('text'); }); };
+    const fresh = () => { const x = store.get('team', id); if (!x || now.stopped) throw {}; return x; }, claude = (ask, step) => { now.step = step; now.text = {}; tell(); const checked = checkSend(ask(j), 'claude'); if (!checked.ok) throw { told: checked.reason }; return M.solo('claude', checked.text, J.rule('클로드', '업무보고') + JOIN, ctrl.signal, t => { now.text.end = t; tell('text'); }); };
     try {
       const need = lost(j), had = j.log.length; if (need.some(i => kind(j.roles[i].part) == 'law')) { // nobody starts before the law connector has really answered
         now.step = 'law'; tell(); const no = await M.checkLaw(ctrl.signal); fresh(); store.edit('team', id, { lawNo: no, lawAt: no ? 0 : Date.now() }); if (no) throw { told: no + ' 그래서 비서들은 아직 시작하지 않았어요.' }; now.step = 'parts'; tell(); j = fresh();
@@ -70,20 +72,21 @@ ${extra ? extra + '\n' : ''}${today()}\n${COMMON}`;
       if (fixing) text = await claude(ASK.fix, 'fix');
       else {
         if (!j.draft) { const [draft] = P.check(await claude(ASK.draft, 'draft')); fresh(); store.edit('team', id, { draft }); j = fresh(); }
-        if (!j.review) { const who = ['gpt', 'gemini'].find(J.ready); if (who) { now.step = 'review'; now.who = who; now.text = {}; tell(); try { const t = await M.solo(who, ASK.review(j), `너는 "찌닝 오피스"의 AI 비서 ${M.NAME[who]}야. 업무보고 초안을 검토하는 일을 맡았어.\n${today()}\n${COMMON}`, ctrl.signal, () => {}); fresh(); store.edit('team', id, { review: { who, text: t } }); j = fresh(); } catch (e) { if (now.stopped) throw e; why.review = e?.told ?? '검토를 받지 못했어요.'; } } }
+        if (!j.review) { const who = ['gpt', 'gemini'].find(J.ready); if (who) { now.step = 'review'; now.who = who; now.text = {}; tell(); try { const checked = checkSend(ASK.review(j), who); if (!checked.ok) throw { told: checked.reason }; const t = await M.solo(who, checked.text, `너는 "찌닝 오피스"의 AI 비서 ${M.NAME[who]}야. 업무보고 초안을 검토하는 일을 맡았어.\n${today()}\n${COMMON}`, ctrl.signal, () => {}); fresh(); store.edit('team', id, { review: { who, text: t } }); j = fresh(); } catch (e) { if (now.stopped) throw e; why.review = e?.told ?? '검토를 받지 못했어요.'; } } }
         text = await claude(ASK.final, 'final');
       }
-      const [good, wrong] = P.check(text), f = fresh(); store.edit('team', id, { ok: 0, log: [...f.log, { by: 'claude', text: good, at: Date.now(), ...(wrong ? { fixed: true } : {}) }].slice(-KEEP) }); came = true;
+      const [good, wrong] = P.check(text), stamped = window.aiGuard?.stampDraft?.(good) ?? good, f = fresh(); store.edit('team', id, { ok: 0, log: [...f.log, { by: 'claude', text: stamped, at: Date.now(), ...(wrong ? { fixed: true } : {}) }].slice(-KEEP) }); came = true;
     } catch (e) { errors.set(id, now.stopped ? '멈췄어요. 이어서 할 수 있어요.' : e?.told ?? '답을 받지 못했어요. 이어서 하기를 눌러 주세요.'); }
     if (came && Object.keys(why).length) errors.set(id, Object.entries(why).map(([i, t]) => `${i == 'review' ? '검토' : j.roles[i].part} : ${t}`).join('\n'));
     run.delete(id); tell('stop'); if (came) { ears.forEach(f => f('came', { id })); note(id); }
   }
   const can = () => store.can('team') && J.ready('claude');
   function give(text) {
+    const checked = checkSend(text, 'claude'); if (!checked.ok) { errors.set('__guard__', checked.reason); tell(); return false; } errors.delete('__guard__');
     if (!can()) return false; const r = roles(), list = r.list.filter(x => x.part.trim()).map(x => ({ part: x.part.trim(), who: kind(x.part) != 'law' && J.ready(x.who) ? x.who : 'claude' })); if (!list.length) return false;
-    const id = store.add('team', { text, roles: list, pickle: r.pickle, got: {}, draft: '', review: null, log: [], ok: 0 }); if (id) go(id); return id;
+    const id = store.add('team', { text: checked.text, roles: list, pickle: r.pickle, got: {}, draft: '', review: null, log: [], ok: 0 }); if (id) go(id); return id;
   }
-  function again(id, text) { const j = store.get('team', id); if (!j || run.has(id) || !can()) return false; if (text && !store.edit('team', id, { ok: 0, log: [...j.log, { by: 'me', text, at: Date.now() }].slice(-KEEP) })) return false; go(id); return true; }
+  function again(id, text) { const j = store.get('team', id); if (!j || run.has(id) || !can()) return false; if (text) { const checked = checkSend(text, 'claude'); if (!checked.ok) { errors.set(id, checked.reason); tell(); return false; } text = checked.text; } if (text && !store.edit('team', id, { ok: 0, log: [...j.log, { by: 'me', text, at: Date.now() }].slice(-KEEP) })) return false; go(id); return true; }
 
   // what was looked up goes under the report, written by the office itself and not by an AI
   function full(j, text = last(j).text) {

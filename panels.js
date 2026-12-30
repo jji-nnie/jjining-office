@@ -45,7 +45,117 @@
     draw(); return box;
   }
   const fresh = { cat: '업무', repeat: '', day: 0 };
+  function overtimeBox() {
+    const OT = window.overtimeTracker;
+    const sec = el('section', { className: 'ot' });
+    if (!OT) return Object.assign(sec, { draw() { sec.hidden = true; } });
+    const DAY_LABEL = { weekday: '평일', weekend: '주말', holiday: '휴일' };
+    let ym = date().slice(0, 7), parsed = { rows: [], errors: [] }, previewUrl = '';
+    const shiftYm = delta => { const [y, m] = ym.split('-').map(Number), d = new Date(y, m - 1 + delta, 1); ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; draw(); };
+
+    const head = el('div', { className: 'ot-head' }), barWrap = el('div', { className: 'ot-bar' }), body = el('div', { className: 'ot-sec' });
+    // 월 목표 + 유연 설정 (출근·퇴근·휴게시간)
+    const goalIn = el('input', { type: 'number', id: 'ot-goal', min: 1, max: 300, step: 'any', inputMode: 'decimal', ariaLabel: '월 목표 시간' });
+    const flexStart = el('input', { type: 'time', id: 'ot-flex-start', ariaLabel: '유연 출근' });
+    const flexEnd = el('input', { type: 'time', id: 'ot-flex-end', ariaLabel: '유연 퇴근' });
+    const flexBreak = el('input', { type: 'number', id: 'ot-flex-break', min: 0, max: 240, inputMode: 'numeric', ariaLabel: '유연 휴게 분' });
+    const flexForm = el('form', { noValidate: true },
+      el('div', { className: 'ot-two' }, el('label', {}, '월 목표(시간)', goalIn), el('label', {}, '유연 출근', flexStart), el('label', {}, '유연 퇴근', flexEnd), el('label', {}, '휴게(분)', flexBreak)),
+      el('button', { className: 'btn hot wide', textContent: '목표·유연 설정 저장' }));
+    flexForm.onsubmit = e => {
+      e.preventDefault();
+      const g = +goalIn.value, start = flexStart.value, end = flexEnd.value, breakMin = +flexBreak.value;
+      const cur = OT.get();
+      OT.save({ ...cur, ...(Number.isFinite(g) && g > 0 ? { goalHours: g } : {}), flex: { start, end, breakMin } });
+      say('초과·유연 설정을 저장했어요.'); draw();
+    };
+
+    // 이미지 드래그 앤 드롭(dragover/drop) 및 붙여넣기(paste) 미리보기
+    const fileIn = el('input', { type: 'file', id: 'ot-file', accept: 'image/*', hidden: true, ariaLabel: '근무표 이미지' });
+    const dropLabel = el('span', { textContent: '이미지 드래그·드롭 / 붙여넣기 / 클릭' });
+    const imgEl = el('img', { className: 'ot-preview', alt: '이미지 미리보기', hidden: true });
+    const imgClear = btn('이미지 지우기', e => { e.stopPropagation(); if (previewUrl) URL.revokeObjectURL(previewUrl); previewUrl = ''; imgEl.src = ''; imgEl.hidden = true; imgClear.hidden = true; }, 'btn');
+    imgClear.hidden = true; imgClear.style.marginTop = '8px';
+    const showImage = file => {
+      if (!file || !String(file.type ?? '').startsWith('image/')) return;
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      previewUrl = URL.createObjectURL(file);
+      imgEl.src = previewUrl; imgEl.hidden = false; imgClear.hidden = false;
+    };
+    const dropZone = el('div', { className: 'ot-drop', id: 'ot-drop', tabIndex: 0, role: 'button', ariaLabel: '이미지 드롭 또는 붙여넣기 영역' }, dropLabel, imgEl, el('div', {}, imgClear), fileIn);
+    dropZone.onclick = e => { if (e.target != imgClear && e.target != fileIn) fileIn.click(); };
+    fileIn.onchange = () => { if (fileIn.files?.[0]) showImage(fileIn.files[0]); fileIn.value = ''; };
+    dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('over'); });
+    dropZone.addEventListener('dragleave', () => dropZone.classList.remove('over'));
+    dropZone.addEventListener('drop', e => { e.preventDefault(); dropZone.classList.remove('over'); const f = e.dataTransfer?.files?.[0]; if (f) showImage(f); });
+    const onPaste = e => {
+      const items = [...(e.clipboardData?.items ?? [])];
+      const imgItem = items.find(it => it.type?.startsWith('image/'));
+      if (imgItem) { const f = imgItem.getAsFile(); if (f) showImage(f); }
+    };
+    dropZone.addEventListener('paste', onPaste);
+
+    // 줄바꿈 텍스트 입력란 -> 미리보기 표 -> skip / overwrite 반영
+    const txtIn = el('textarea', { id: 'ot-text', className: 'ot-txt', placeholder: 'YYYY-MM-DD HH:MM~HH:MM 휴게분\n2026-12-29 18:00~21:00 0\n2026-12-27 09:00~14:00 60', ariaLabel: '초과근무 줄바꿈 입력', value: S.otText ?? '' });
+    txtIn.addEventListener('paste', onPaste);
+    const previewWrap = el('div', { className: 'grid' }), importActs = el('div', { className: 'row wrap' }), logUl = el('ul');
+    const doParse = () => { S.otText = txtIn.value; parsed = OT.parseScheduleText(txtIn.value); drawPreview(); };
+    txtIn.oninput = doParse;
+    const applyImport = mode => {
+      if (!parsed.rows.length) return;
+      const res = OT.importScheduleRows(parsed.rows, { mode });
+      say(`반영 ${res.total}건 (추가 ${res.added}, 덮어쓰기 ${res.overwritten}, 건너뜀 ${res.skipped})`);
+      txtIn.value = S.otText = ''; parsed = { rows: [], errors: [] }; draw();
+    };
+    const drawPreview = () => {
+      if (!parsed.rows.length && !parsed.errors.length) { previewWrap.replaceChildren(); importActs.replaceChildren(); return; }
+      const tbl = parsed.rows.length ? el('table', {},
+        el('thead', {}, el('tr', {}, ...['날짜', '구분', '시간', '휴게', '인정', '상태'].map(h => el('th', { textContent: h })))),
+        el('tbody', {}, ...parsed.rows.map(r => el('tr', {},
+          el('td', { textContent: r.date }),
+          el('td', { textContent: DAY_LABEL[r.dayType] ?? r.dayType }),
+          el('td', { textContent: `${r.start}~${r.end}` }),
+          el('td', { className: 'n', textContent: r.dayType == 'weekday' ? '공제60분' : `${r.breakMin}분` }),
+          el('td', { className: 'n', textContent: OT.formatMinutes(r.otMin) }),
+          el('td', {}, el('span', { className: 'ot-tag' + (r.exists ? ' dup' : ''), textContent: r.exists ? '중복' : '신규' })))))) : null;
+      previewWrap.replaceChildren(...(tbl ? [tbl] : []), ...(parsed.errors.length ? [el('p', { className: 'small', textContent: `형식 오류 ${parsed.errors.length}줄 (${parsed.errors.map(e => e.lineNo + '행').join(', ')})` })] : []));
+      importActs.replaceChildren(...(parsed.rows.length ? [btn('건너뛰기 반영 (skip)', () => applyImport('skip'), 'btn hot'), btn('덮어쓰기 반영 (overwrite)', () => applyImport('overwrite'), 'btn')] : []));
+    };
+
+    body.append(flexForm, el('div', { className: 'ot-sec' }, dropZone, txtIn, previewWrap, importActs), el('div', { className: 'ot-sec' }, logUl));
+    sec.append(head, barWrap, body);
+
+    function draw() {
+      const sum = OT.monthSummary(ym), opened = !!S.otOpen;
+      const [y, m] = sum.ym.split('-').map(Number);
+      head.replaceChildren(
+        el('div', { style: 'display:flex;align-items:center;gap:6px' },
+          Object.assign(btn('◀', () => shiftYm(-1)), { ariaLabel: '이전 달', style: 'min-height:36px;padding:2px 8px' }),
+          el('b', { textContent: `${y}년 ${m}월 초과근무` }),
+          Object.assign(btn('▶', () => shiftYm(1)), { ariaLabel: '다음 달', style: 'min-height:36px;padding:2px 8px' })),
+        el('div', { style: 'display:flex;align-items:center;gap:8px' },
+          el('span', { textContent: `${OT.formatMinutes(sum.totalMin)} / ${sum.goalHours}시간 (${sum.pct}%)` }),
+          Object.assign(btn(opened ? '접기' : '펼치기', () => { S.otOpen = !S.otOpen; draw(); }), { style: 'min-height:36px;padding:2px 10px' })));
+      barWrap.replaceChildren(bar(sum.pct));
+      body.hidden = !opened;
+      if (opened) {
+        if (document.activeElement != goalIn) goalIn.value = sum.goalHours;
+        if (document.activeElement != flexStart) flexStart.value = sum.flex.start;
+        if (document.activeElement != flexEnd) flexEnd.value = sum.flex.end;
+        if (document.activeElement != flexBreak) flexBreak.value = sum.flex.breakMin;
+        if (txtIn.value.trim()) parsed = OT.parseScheduleText(txtIn.value);
+        drawPreview();
+        logUl.replaceChildren(...sum.items.map(r => el('li', { className: 'item' },
+          el('div', { style: 'flex:1;min-width:0;padding:6px 0' },
+            el('b', { textContent: `${r.date} (${DAY_LABEL[r.dayType] ?? r.dayType}) ${r.start}~${r.end}` }),
+            el('small', { textContent: `인정 ${OT.formatMinutes(r.otMin)}` + (r.dayType == 'weekday' ? ' · 공제 60분' : ` · 휴게 ${r.breakMin}분`) })),
+          cross(`${r.date} 초과근무 지우기`, () => { OT.removeLog(r.date); draw(); }))));
+      }
+    }
+    return Object.assign(sec, { draw });
+  }
   function todos(box) {
+    const ot = overtimeBox();
     const i = el('input', { type: 'text', id: 'todo-new', placeholder: '새 할 일', ariaLabel: '새 할 일', maxLength: 200, autocomplete: 'off' }), f = el('form', { className: 'row' }, i, el('button', { className: 'btn hot', textContent: '추가' })), info = el('p', { className: 'empty', role: 'status' });
     f.onsubmit = e => { e.preventDefault(); const text = i.value.trim(); if (text && store.add('todo', { text, done: false, ...fresh, from: date() })) i.value = ''; };
     const parts = ['업무', '개인'].map(n => { const h = el('h3', { className: n == '업무' ? 'job' : 'own' }), ul = el('ul'); return [n, h, ul]; });
@@ -54,8 +164,9 @@
       c.onchange = () => store.edit('todo', r0.id, now().repeat ? { last: c.checked ? date() : '' } : { done: c.checked });
       return Object.assign(el('li', { className: 'todo' }, l, tag, x, edit), { fill(r) { const s = stateOf(r); c.checked = s.done; c.disabled = s.early || !store.can('todo'); t.textContent = r.text; l.className = s.done ? 'done' : s.early ? 'later' : ''; tag.textContent = when(r) + (s.next ? `, ${s.next}` : ''); tag.ariaLabel = `${r.text}, ${tag.textContent}, 분류와 반복 바꾸기`; x.ariaLabel = r.text + ' 지우기'; tag.disabled = x.disabled = !store.can('todo'); } });
     };
-    box.append(f, picker(fresh, () => {}), info, ...parts.flatMap(([, h, ul]) => [h, ul]));
+    box.append(ot, f, picker(fresh, () => {}), info, ...parts.flatMap(([, h, ul]) => [h, ul]));
     return () => {
+      ot.draw();
       const rows = store.all('todo').map(r => [r, stateOf(r)]).sort((a, b) => a[1].rest - b[1].rest).map(r => r[0]); lock('todo', f); info.textContent = waitText('todo') || (rows.length ? '' : '아직 할 일이 없어요. 위에 적고 추가를 눌러 보세요.');
       for (const [n, h, ul] of parts) { const mine = rows.filter(r => (r.cat ?? '업무') == n), open = mine.filter(r => { const s = stateOf(r); return !s.done && !s.early; }).length; h.hidden = !mine.length; h.textContent = `${n} : ${open ? open + '개 남음' : '모두 끝!'}`; sync(ul, mine, make); }
     };
@@ -105,7 +216,7 @@
     let was = null, draw; return why => { const j = S.view && store.can('jobs') ? store.get('jobs', S.view) : null; if (S.view && store.can('jobs') && !j) S.view = ''; if (was !== S.view) { was = S.view; box.replaceChildren(); $('body').scrollTop = 0; draw = S.view ? oneJob(box, S.view) : deskList(box); } draw(why); };
   }
   function deskList(box) {
-    const t = area('job-new', '맡길 일', 'order'), who = el('div'), kind = el('div'), go = btn('맡기기', () => { const text = t.value.trim(); if (!text) return t.focus(); if (J.give(text, S.who, S.form)) { t.value = S.order = ''; } }, 'btn hot wide'), info = el('p', { className: 'empty', role: 'status' }), list = el('div');
+    const t = area('job-new', '맡길 일', 'order'), who = el('div'), kind = el('div'), go = btn('맡기기', () => { const text = t.value.trim(); if (!text) return t.focus(); if (J.give(text, S.who, S.form)) { t.value = S.order = ''; } else if (J.errors.get('__guard__')) say(J.errors.get('__guard__')); }, 'btn hot wide'), info = el('p', { className: 'empty', role: 'status' }), list = el('div');
     box.append(el('h3', { textContent: '무엇을 맡길까요?' }), kind, t, who, go, info, list);
     return why => {
       if (why == 'text') return; const can = J.WHO.filter(J.ready); if (!can.includes(S.who)) S.who = can[0]; who.replaceChildren(el('div', { className: 'chips' }, ...can.map(w => { const c = btn(M.NAME[w], () => { S.who = w; live.draw(); }, 'chip'); c.ariaPressed = String(w == S.who); return c; })));
@@ -134,7 +245,7 @@
     let was = null, draw; return why => { if (S.view && store.can('team') && !store.get('team', S.view)) S.view = ''; if (was !== S.view) { was = S.view; box.replaceChildren(); $('body').scrollTop = 0; draw = S.view ? oneTeam(box, S.view) : teamList(box); } draw(why); };
   }
   function teamList(box) {
-    const t = area('team-new', '함께 만들 일', 'plan'), go = btn('함께 만들기', () => { const text = t.value.trim(); if (!text) return t.focus(); const id = G.give(text); if (id) { t.value = S.plan = ''; S.view = id; live.draw(); } }, 'btn hot wide'), info = el('p', { className: 'empty', role: 'status' }), list = el('div'), who = el('div'), fold = el('details', { className: 'roles', open: !!S.roles }, el('summary', { textContent: '누가 무엇을 맡을까요?' }), who); fold.ontoggle = () => S.roles = fold.open; t.placeholder = '예 : 3월에 주민 200명쯤 오는 야외 청렴 행사를 하려고 해. 예산은 300만 원';
+    const t = area('team-new', '함께 만들 일', 'plan'), go = btn('함께 만들기', () => { const text = t.value.trim(); if (!text) return t.focus(); const id = G.give(text); if (id) { t.value = S.plan = ''; S.view = id; live.draw(); } else if (G.errors.get('__guard__')) say(G.errors.get('__guard__')); }, 'btn hot wide'), info = el('p', { className: 'empty', role: 'status' }), list = el('div'), who = el('div'), fold = el('details', { className: 'roles', open: !!S.roles }, el('summary', { textContent: '누가 무엇을 맡을까요?' }), who); fold.ontoggle = () => S.roles = fold.open; t.placeholder = '예 : 3월에 주민 200명쯤 오는 야외 청렴 행사를 하려고 해. 예산은 300만 원';
     box.append(el('h3', { textContent: '무엇을 함께 만들까요?' }), t, fold, go, small('비서들이 서로의 답을 보지 않고 맡은 부분만 쓴 다음, 클로드가 업무보고 하나로 합쳐요. 내부 자료나 개인 정보는 넣지 마세요.'), info, list); let drawn = '', filling = false; // taking a box away while it is being typed in saves it, which asks for another drawing
     const people = () => {
       const r = G.roles(), save = () => G.setRoles(r), lines = r.list.map((x, i) => { const n = el('input', { type: 'text', value: x.part, ariaLabel: `${i + 1}번째 맡을 부분`, placeholder: '맡을 부분', maxLength: 60 }); n.onchange = () => { x.part = n.value.trim(); save(); }; return el('div', { className: 'role' }, n, Object.assign(choose(G.WHO.map(w => [w, M.NAME[w]]), G.kind(x.part) == 'law' ? 'claude' : x.who, `${x.part || i + 1 + '번째 부분'} 맡을 비서`, v => { x.who = v; save(); }), { disabled: G.kind(x.part) == 'law' }), cross(`${x.part} 빼기`, () => { r.list.splice(i, 1); save(); })); });
@@ -251,7 +362,7 @@
   function sport(box, games, tickets) { const w = el('div'), top = el('div'); box.append(top, w); return () => { top.replaceChildren(chips(['경기 일정', '예매'], S.part, k => { S.part = k; live.draw(); $('body').scrollTop = 0; })); w.replaceChildren(); (S.part == '예매' ? tickets : games)(w); }; }
 
   const T = {
-    todo: ['할 일', ['todo'], todos],
+    todo: ['할 일', ['todo', 'home'], todos],
     plan: ['일정', ['plan', 'home'], planner],
     jobs: ['맡긴 일', ['jobs', 'meeting'], desk],
     skill: ['내 스킬', ['skills'], shelf],

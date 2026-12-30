@@ -27,16 +27,18 @@ ${SHAPE[form] ?? SHAPE.글}
     const old = j.log.findLast(l => l.by != 'me'), fixes = j.log.filter(l => l.by == 'me').map(l => '- ' + l.text).join('\n');
     return `<맡긴 일>\n${j.text}\n</맡긴 일>` + (old ? `\n\n<지난 보고>\n${old.text}\n</지난 보고>\n\n<고칠 점 (아래로 갈수록 최근)>\n${fixes}\n</고칠 점>\n\n지난 보고를 고칠 점대로 고쳐서, 고친 결과물 전체를 다시 써. 고치라고 하지 않은 곳은 그대로 둬.` : '\n\n이 일을 해서 결과물을 보고해.');
   }
+  const checkSend = (text, who) => window.aiGuard?.canSend?.(text, { who, channel: 'jobs' }) ?? { ok: true, text };
   async function work(id) {
     const j = store.get('jobs', id); if (!j || run.has(id)) return; const ctrl = new AbortController(), now = { id, who: j.who, text: '', stopped: false, stop() { now.stopped = true; ctrl.abort(); } }; run.set(id, now); errors.delete(id); tell(); let came = false;
     try {
-      const text = await M.solo(j.who, order(j), rule(M.NAME[j.who], j.form), ctrl.signal, t => { now.text = t; tell('text'); }), fresh = store.get('jobs', id);
-      const [good, wrong] = window.papers.check(text); if (fresh && !now.stopped) { store.edit('jobs', id, { log: [...fresh.log, { by: j.who, text: good, at: Date.now(), ...(wrong ? { fixed: true } : {}) }].slice(-KEEP) }); came = true; }
+      const checked = checkSend(order(j), j.who); if (!checked.ok) throw { told: checked.reason };
+      const text = await M.solo(j.who, checked.text, rule(M.NAME[j.who], j.form), ctrl.signal, t => { now.text = t; tell('text'); }), fresh = store.get('jobs', id);
+      const [good, wrong] = window.papers.check(text), stamped = window.aiGuard?.stampDraft?.(good) ?? good; if (fresh && !now.stopped) { store.edit('jobs', id, { log: [...fresh.log, { by: j.who, text: stamped, at: Date.now(), ...(wrong ? { fixed: true } : {}) }].slice(-KEEP) }); came = true; }
     } catch (e) { errors.set(id, now.stopped ? '멈췄어요. 이어서 시킬 수 있어요.' : e.told ?? '답을 받지 못했어요. 다시 시켜 주세요.'); }
     run.delete(id); tell(came ? 'report' : 'stop'); if (came) ears.forEach(f => f('came', { id, who: j.who }));
   }
-  const give = (text, who, form) => { const id = store.can('jobs') && ready(who) && store.add('jobs', { text, who, form, log: [], ok: 0 }); if (id) work(id); return id; };
-  function again(id, text) { const j = store.get('jobs', id); if (!j || run.has(id) || !ready(j.who)) return false; if (text && !store.edit('jobs', id, { ok: 0, log: [...j.log, { by: 'me', text, at: Date.now() }].slice(-KEEP) })) return false; work(id); return true; }
+  const give = (text, who, form) => { const checked = checkSend(text, who); if (!checked.ok) { errors.set('__guard__', checked.reason); tell(); return false; } errors.delete('__guard__'); const id = store.can('jobs') && ready(who) && store.add('jobs', { text: checked.text, who, form, log: [], ok: 0 }); if (id) work(id); return id; };
+  function again(id, text) { const j = store.get('jobs', id); if (!j || run.has(id) || !ready(j.who)) return false; if (text) { const checked = checkSend(text, j.who); if (!checked.ok) { errors.set(id, checked.reason); tell(); return false; } text = checked.text; } if (text && !store.edit('jobs', id, { ok: 0, log: [...j.log, { by: 'me', text, at: Date.now() }].slice(-KEEP) })) return false; work(id); return true; }
   const ready = who => ['on', 'maybe'].includes(M.S[who]);
   function bubble() { // what the desk says when nobody is in a meeting
     const w = [...run.values()].at(-1); if (w) return [w.who, '일하는 중…']; const r = store.can('jobs') && all().find(j => state(j) == 'report'); return r ? [r.who, '보고 왔어요'] : null;
