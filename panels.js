@@ -961,7 +961,7 @@
     goal: ['목표 나무', ['goal'], box => {
       const GOAL_CAT = { default: ['기본', '#ff3f6c', '#ffd0dc'], ai: ['AI챔피언', '#4c9bff', '#cfe4ff'], lang: ['영어·중국어', '#ffbb2e', '#fff0b8'], fitness: ['바레·러닝', '#1f8a64', '#a6eed0'] };
       const goalCat = g => g.category && GOAL_CAT[g.category] ? g.category : 'default';
-      const spots = [[10, 3], [15, 3], [20, 3], [6, 6], [12, 6], [18, 6], [24, 6], [4, 10], [9, 10], [15, 10], [21, 10], [25, 10], [7, 14], [12, 14], [17, 14], [22, 14]];
+      const spots = [[12, 4], [17, 4], [22, 4], [8, 7], [14, 7], [20, 7], [26, 7], [6, 11], [11, 10], [17, 10], [23, 10], [27, 11], [9, 14], [14, 13], [20, 13], [24, 14]];
       const tree = el('div', { className: 'tree' }), pick = el('div', { className: 'gpick' }), ul = el('ul'), info = el('p', { className: 'empty', role: 'status' }), i = el('input', { type: 'text', id: 'goal-new', placeholder: '새 목표', ariaLabel: '새 목표', maxLength: 200, autocomplete: 'off' }), f = el('form', { className: 'row' }, i, el('button', { className: 'btn hot', textContent: '추가' }));
       let cat = 'default';
       const drawPick = () => pick.replaceChildren(...Object.entries(GOAL_CAT).map(([k, [label, c]]) => {
@@ -979,7 +979,7 @@
         const rows = store.all('goal'), done = rows.filter(g => g.done), n = done.length;
         lock('goal', f); for (const b of pick.children) b.disabled = !store.can('goal');
         sync(ul, rows, make); info.textContent = waitText('goal') || (rows.length ? '' : '목표를 적고, 이루면 눌러 주세요. 나무에 열매가 열려요.');
-        tree.innerHTML = `<svg viewBox="0 0 32 26" role="img" aria-label="열매 ${n}개가 열린 나무"><path fill="#a5672f" d="M14 17h4v8h-4z"/><path fill="#5c1c42" d="M9 1h14v1h4v3h3v11h-3v3H5v-3H2V5h3V2h4z"/><path fill="#5cc98a" d="M9 2h14v2h4v2h2v9h-3v3H6v-3H3V6h2V4h4z"/><path fill="#8ae5ae" d="M10 3h6v1h-6zM6 6h3v1H6zM19 5h4v1h-4zM13 12h4v1h-4z"/><path fill="#7fd67a" d="M0 25h32v1H0z"/>${done.slice(0, spots.length).map((g, idx) => { const [x, y] = spots[idx], [, fill, hi] = GOAL_CAT[goalCat(g)]; return `<path fill="#5c1c42" d="M${x} ${y}h3v3h-3z"/><path fill="${fill}" d="M${x} ${y}h3v2h-3z"/><path fill="${hi}" d="M${x} ${y}h1v1h-1z"/>`; }).join('')}</svg>`;
+        tree.innerHTML = `<svg viewBox="0 0 36 28" role="img" aria-label="열매 ${n}개가 열린 나무"><path fill="#5c1c42" d="M15 19h6v8h-6z"/><path fill="#a5672f" d="M16 19h4v8h-4z"/><path fill="#c48144" d="M16 19h1v8h-1z"/><path fill="#5c1c42" d="M11 1h14v1h5v2h3v3h2v9h-2v3h-4v2H7v-2H3v-3H1V7h2V4h3V2h5z"/><path fill="#56cf87" d="M11 2h14v1h5v2h2v3h2v7h-2v3h-4v2H8v-2H4v-3H2V8h2V5h2V3h5z"/><path fill="#3cb06d" d="M4 16h28v2h-4v2H8v-2H4zM29 10h3v6h-3z"/><path fill="#94f2ba" d="M11 3h10v1H11zM7 5h5v1H7zM23 4h4v1h-4zM4 8h3v1H4zM15 9h5v1h-5zM25 8h4v1h-4z"/><path fill="#7fd67a" d="M0 27h36v1H0z"/>${done.slice(0, spots.length).map((g, idx) => { const [x, y] = spots[idx], [, fill, hi] = GOAL_CAT[goalCat(g)]; return `<path fill="#5c1c42" d="M${x} ${y}h3v3h-3z"/><path fill="${fill}" d="M${x} ${y}h3v2h-3z"/><path fill="${hi}" d="M${x} ${y}h1v1h-1z"/>`; }).join('')}</svg>`;
         tree.append(el('p', { textContent: `이룬 목표 ${n}개` + (n > spots.length ? ` (+${n - spots.length}개 더 열렸어요!)` : '') }), el('div', { className: 'legend' }, ...Object.values(GOAL_CAT).map(([label, c]) => el('span', {}, el('i', { style: `background:${c}` }), label))));
       };
     }],
