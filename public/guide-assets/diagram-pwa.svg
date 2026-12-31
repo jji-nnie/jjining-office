@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 310" width="820" height="310" role="img" aria-label="휴대폰 홈 화면에 찌닝 오피스 추가하는 방법">
+  <defs>
+    <style>
+      .t{font-family:'Paperlogy','Apple SD Gothic Neo','Malgun Gothic',sans-serif;fill:#5b2740}
+      .b{font-weight:700}
+      .w{fill:#ffffff}
+      .m{fill:#7d445d;font-size:12.5px}
+      .card{stroke:#5c1c42;stroke-width:2.5;rx:12}
+    </style>
+  </defs>
+  <rect width="820" height="310" rx="16" fill="#fff8fb" stroke="#5c1c42" stroke-width="3"/>
+  <text x="410" y="36" text-anchor="middle" class="t b" font-size="19">휴대폰 홈 화면에 앱처럼 추가하는 방법</text>
+
+  <!-- Android -->
+  <rect x="24" y="56" width="378" height="232" class="card" fill="#ffffff"/>
+  <rect x="40" y="70" width="346" height="34" rx="8" fill="#b6f0d8" stroke="#5c1c42" stroke-width="2"/>
+  <text x="213" y="93" text-anchor="middle" class="t b" font-size="15.5">갤럭시 / 안드로이드 (크롬 브라우저)</text>
+
+  <circle cx="58" cy="134" r="13" fill="#d92a67"/>
+  <text x="58" y="139" text-anchor="middle" class="t b w" font-size="13">1</text>
+  <text x="82" y="139" class="t b" font-size="14">크롬에서 찌닝 오피스 열기</text>
+  <text x="82" y="157" class="m">오른쪽 위 점 세 개(⋮) 메뉴를 눌러요</text>
+
+  <circle cx="58" cy="192" r="13" fill="#d92a67"/>
+  <text x="58" y="197" text-anchor="middle" class="t b w" font-size="13">2</text>
+  <text x="82" y="197" class="t b" font-size="14">[홈 화면에 추가] 또는 [앱 설치] 선택</text>
+  <text x="82" y="215" class="m">확인 창이 뜨면 [설치] 또는 [추가]를 눌러요</text>
+
+  <circle cx="58" cy="250" r="13" fill="#1f8a64"/>
+  <text x="58" y="255" text-anchor="middle" class="t b w" font-size="13">3</text>
+  <text x="82" y="255" class="t b" font-size="14">바탕화면 아이콘 완성!</text>
+  <text x="82" y="273" class="m">이제 일반 앱처럼 한 번 눌러 바로 열려요</text>
+
+  <!-- iOS -->
+  <rect x="418" y="56" width="378" height="232" class="card" fill="#ffffff"/>
+  <rect x="434" y="70" width="346" height="34" rx="8" fill="#a8dcff" stroke="#5c1c42" stroke-width="2"/>
+  <text x="607" y="93" text-anchor="middle" class="t b" font-size="15.5">아이폰 / 아이패드 (사파리 브라우저)</text>
+
+  <circle cx="452" cy="134" r="13" fill="#d92a67"/>
+  <text x="452" y="139" text-anchor="middle" class="t b w" font-size="13">1</text>
+  <text x="476" y="139" class="t b" font-size="14">사파리에서 찌닝 오피스 열기</text>
+  <text x="476" y="157" class="m">화면 아래 가운데 공유 버튼(□↑)을 눌러요</text>
+
+  <circle cx="452" cy="192" r="13" fill="#d92a67"/>
+  <text x="452" y="197" text-anchor="middle" class="t b w" font-size="13">2</text>
+  <text x="476" y="197" class="t b" font-size="14">아래로 내려 [홈 화면에 추가] 누르기</text>
+  <text x="476" y="215" class="m">오른쪽 위 [추가] 버튼을 눌러 저장해요</text>
+
+  <circle cx="452" cy="250" r="13" fill="#1f8a64"/>
+  <text x="452" y="255" text-anchor="middle" class="t b w" font-size="13">3</text>
+  <text x="476" y="255" class="t b" font-size="14">홈 화면 아이콘 완성!</text>
+  <text x="476" y="273" class="m">전체 화면으로 깔끔하게 열리고 설명서도 볼 수 있어요</text>
+</svg>

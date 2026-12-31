@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 500" width="820" height="500" role="img" aria-label="찌닝 오피스 전체 구조 한눈에 보기">
+  <defs>
+    <style>
+      .t{font-family:'Paperlogy','Apple SD Gothic Neo','Malgun Gothic',sans-serif;fill:#5b2740}
+      .b{font-weight:700}
+      .w{fill:#ffffff}
+      .m{fill:#7d445d;font-size:13px}
+      .box{stroke:#5c1c42;stroke-width:3;rx:10}
+      .sm{stroke:#5c1c42;stroke-width:2.5;rx:8}
+    </style>
+  </defs>
+  <rect width="820" height="500" rx="16" fill="#fff8fb" stroke="#5c1c42" stroke-width="3"/>
+
+  <!-- 제목 -->
+  <rect x="24" y="18" width="772" height="44" rx="10" fill="#d92a67" stroke="#5c1c42" stroke-width="2.5"/>
+  <text x="410" y="46" text-anchor="middle" class="t b w" font-size="20">찌닝 오피스 한눈에 보기</text>
+
+  <!-- 상단 통합 검색 -->
+  <rect x="24" y="76" width="772" height="44" class="sm" fill="#ffffff"/>
+  <rect x="34" y="84" width="108" height="28" rx="6" fill="#ffe3ec" stroke="#5c1c42" stroke-width="2"/>
+  <text x="88" y="103" text-anchor="middle" class="t b" font-size="14">상단 검색창</text>
+  <text x="156" y="103" class="t" font-size="14">할 일 · 메모 · 회의록 · 맡긴 일 · 함께 만들기를 한 번에 찾아요</text>
+
+  <!-- 2층 영역 -->
+  <rect x="24" y="134" width="772" height="122" class="box" fill="#f7fffb"/>
+  <rect x="36" y="144" width="54" height="26" rx="6" fill="#d92a67" stroke="#5c1c42" stroke-width="2"/>
+  <text x="63" y="162" text-anchor="middle" class="t b w" font-size="14">2층</text>
+
+  <!-- 2층 왼쪽: 자기개발 -->
+  <rect x="102" y="144" width="428" height="100" class="sm" fill="#b6f0d8"/>
+  <text x="118" y="169" class="t b" font-size="17">자기개발 (6개 탭)</text>
+  <text x="118" y="193" class="t" font-size="13.5">• 공부 시간 · 독서 · 목표 나무 (열매 모으기)</text>
+  <text x="118" y="214" class="t" font-size="13.5">• AI챔피언 (6단계 로드맵) · 언어 (영어·중국어)</text>
+  <text x="118" y="235" class="t" font-size="13.5">• 운동 (바레 도장판 · 러닝 월간 목표)</text>
+
+  <!-- 2층 오른쪽: 취미생활 -->
+  <rect x="544" y="144" width="238" height="100" class="sm" fill="#ffe28a"/>
+  <text x="560" y="169" class="t b" font-size="17">취미생활 (2개 탭)</text>
+  <text x="560" y="195" class="t" font-size="13.5">• 야구 : 경기 일정 · 예매처</text>
+  <text x="560" y="218" class="t" font-size="13.5">• 농구 : 일정 · 티켓 오픈</text>
+  <text x="560" y="237" class="m">달력 예매 알림 자동 연동</text>
+
+  <!-- 1층 영역 -->
+  <rect x="24" y="270" width="772" height="134" class="box" fill="#fff6fa"/>
+  <rect x="36" y="280" width="54" height="26" rx="6" fill="#d92a67" stroke="#5c1c42" stroke-width="2"/>
+  <text x="63" y="298" text-anchor="middle" class="t b w" font-size="14">1층</text>
+
+  <!-- 1층 왼쪽: 업무 -->
+  <rect x="102" y="280" width="286" height="112" class="sm" fill="#ffb3cf"/>
+  <text x="116" y="305" class="t b" font-size="17">업무 (4개 탭)</text>
+  <text x="116" y="328" class="t" font-size="13.5">• 할 일 · 반복 일정 · 복무 · 초과근무</text>
+  <text x="116" y="349" class="t" font-size="13.5">• 맡긴 일 · 공문서 서식 · 보내기 전 확인</text>
+  <text x="116" y="370" class="t" font-size="13.5">• 내 스킬 · 자동 임시저장 메모</text>
+
+  <!-- 1층 중앙: 시계 -->
+  <rect x="400" y="280" width="132" height="112" class="sm" fill="#a8dcff"/>
+  <text x="466" y="305" text-anchor="middle" class="t b" font-size="16">벽시계</text>
+  <text x="466" y="329" text-anchor="middle" class="t" font-size="13.5">• 일정 달력</text>
+  <text x="466" y="351" text-anchor="middle" class="t" font-size="13.5">• 집중 타이머</text>
+  <text x="466" y="374" text-anchor="middle" class="m">(10·25·50분)</text>
+
+  <!-- 1층 오른쪽: AI 회의실 -->
+  <rect x="544" y="280" width="238" height="112" class="sm" fill="#d0c6ff"/>
+  <text x="558" y="305" class="t b" font-size="17">AI 회의실 (4개 탭)</text>
+  <text x="558" y="328" class="t" font-size="13.5">• 회의 · 회의록 (다자 토론)</text>
+  <text x="558" y="349" class="t" font-size="13.5">• 함께 만들기 + 피클·뮤즈 카드</text>
+  <text x="558" y="370" class="t" font-size="13.5">• 인사 (3개 AI 남은 충전금)</text>
+
+  <!-- 하단 버튼 바 -->
+  <rect x="24" y="420" width="772" height="60" class="sm" fill="#ffffff"/>
+  <rect x="38" y="432" width="118" height="36" rx="8" fill="#ffb3cf" stroke="#5c1c42" stroke-width="2"/>
+  <text x="97" y="455" text-anchor="middle" class="t b" font-size="14">업무</text>
+  <rect x="166" y="432" width="118" height="36" rx="8" fill="#d0c6ff" stroke="#5c1c42" stroke-width="2"/>
+  <text x="225" y="455" text-anchor="middle" class="t b" font-size="14">AI 회의</text>
+  <rect x="294" y="432" width="118" height="36" rx="8" fill="#b6f0d8" stroke="#5c1c42" stroke-width="2"/>
+  <text x="353" y="455" text-anchor="middle" class="t b" font-size="14">자기개발</text>
+  <rect x="422" y="432" width="118" height="36" rx="8" fill="#ffe28a" stroke="#5c1c42" stroke-width="2"/>
+  <text x="481" y="455" text-anchor="middle" class="t b" font-size="14">취미생활</text>
+  <rect x="556" y="432" width="106" height="36" rx="8" fill="#fff8fb" stroke="#5c1c42" stroke-width="2"/>
+  <text x="609" y="455" text-anchor="middle" class="t b" font-size="13.5">전체 백업</text>
+  <rect x="672" y="432" width="112" height="36" rx="8" fill="#ffe3ec" stroke="#d92a67" stroke-width="2.5"/>
+  <text x="728" y="455" text-anchor="middle" class="t b" font-size="13.5">사용 설명서</text>
+</svg>

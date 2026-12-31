@@ -1761,27 +1761,27 @@
       });
       const btnRow = el('div', { className: 'row wrap', style: 'margin-top:0' }, printBtn, mdBtn, htmlBtn);
       const toc = el('div', { className: 'gcard', style: 'margin-top:12px' },
-        el('h4', { textContent: '설명서에 담긴 내용' }),
+        el('h4', { textContent: '그림으로 따라 하는 매뉴얼 목차' }),
         el('ul', {},
           ...[
-            '1. 버전 정보 및 최근 변경 이력 (배포 시 자동 현행화)',
-            '2. 접속·1인 비밀번호 로그인·비밀번호 변경·PWA 설치·기기 간 동기화',
-            '3. 1층 업무 (할 일·반복 일정, 통합 검색, 이전 기록 더보기, 복무·연가 원장, 초과근무 다건·계산 기준, 맡긴 일·서식·보내기 전 확인, 내 스킬, 메모, 일정·타이머)',
-            '4. 2층 자기개발 (공부 시간, 독서, 목표 나무, AI챔피언 블루, 언어, 바레·러닝) 및 취미생활 (야구·농구)',
-            '5. AI 회의·인사·함께 만들기 (Gemini·ChatGPT·Claude 연결·크레딧 관리, 피클·뮤즈 바통 터치, 3종 공문서 서식, 경기도 법령 원문 링크)',
-            '6. 보안 기능 (민감정보 자동 감지·마스킹, 보내기 전 2단계 확인, 백업 시 내 정보 제외)',
-            '7. 전체 백업·복원 및 자주 묻는 질문 / 문제 해결'
+            '1. 찌닝 오피스 한눈에 보기 (전체 구조 그림, 층·탭 이동, 휴대폰 홈 화면 추가)',
+            '2. 시작하기 (로그인, 다른 기기와 자동 동기화, 통합 검색, 이전 기록 더보기)',
+            '3. 1층 업무 공간 따라 하기 (할 일·반복 일정, 맡긴 일·보내기 전 확인, 초과근무, 복무)',
+            '4. 2층 자기개발 공간 따라 하기 (목표 나무, 공부 시간, 독서, AI챔피언, 언어, 운동)',
+            '5. AI 회의·인사·함께 만들기 (AI에게 맡기기, 인사 탭 남은 한도, 서식·법령, 피클·뮤즈 카드)',
+            '6. 내 데이터 백업·복원 (내 정보 제외 체크 옵션 포함)',
+            '7. 자주 묻는 질문 (동기화·실수 삭제·새 화면 반영 해결법)',
+            '8. 버전 정보 및 바뀐 점 (쉬운 말 요약)'
           ].map(t => el('li', { style: 'padding:5px 0;font-size:14px', textContent: t }))
         )
       );
-      box.append(infoCard, openGuide, btnRow, toc, small('오프라인에서도 열람할 수 있게 서비스워커 캐시에 함께 저장돼요. 인쇄 창에서 "PDF로 저장"을 고르면 깔끔한 PDF 문서로 보관할 수 있어요.'));
+      box.append(infoCard, openGuide, btnRow, toc, small('실제 화면 그림과 흐름도가 함께 담겨 있어요. 인쇄 창에서 "PDF로 저장"을 누르면 그림이 잘리지 않게 깔끔하게 보관할 수 있어요.'));
       const draw = () => {
-        const v = appMeta.version || 'v2027-16';
-        const c = appMeta.cacheName || `jjining-office-${v}`;
-        const u = appMeta.updatedAtKst || '최신 배포 기준';
+        const v = appMeta.version || 'v2027-17';
+        const u = appMeta.updatedAtKst || '최신 기준';
         infoCard.replaceChildren(
-          el('h4', {}, '찌닝 오피스 사용 설명서 ', el('span', { className: 'gbadge', textContent: v })),
-          el('p', { style: 'font-size:14px', textContent: `현재 앱 캐시: ${c}\n최종 수정일: ${u}` })
+          el('h4', {}, '찌닝 오피스 사용자 매뉴얼 ', el('span', { className: 'gbadge', textContent: v })),
+          el('p', { style: 'font-size:14px', textContent: `현재 버전: ${v}\n마지막 업데이트: ${u}` })
         );
       };
       draw();
@@ -1892,7 +1892,7 @@
   for (const [k, [name, color, tabs, svg]] of Object.entries(ROOMS)) if (svg) { const b = el('button', { type: 'button', id: 'go-' + k, innerHTML: svg }); b.append(name); b.style.setProperty('--b', color); b.onclick = () => window.office?.visit(tabs[0]) ?? open(tabs[0]); $('nav').append(b); }
   // money that runs out is told by a small mark on the AI 회의 button, not by a sign in the picture
   const alarm = () => { const n = window.care.news(), b = $('go-meet'); if (!b) return; let e = b.querySelector('.badge'); if (!n) return e?.remove(); if (!e) b.append(e = el('span', { className: 'badge', textContent: '!' })); e.ariaLabel = e.title = n.text; }; alarm(); store.on(n => { if (['home', 'meetings', 'jobs', 'team', 'status'].includes(n)) alarm(); }); setInterval(alarm, 6e5);
-  let appMeta = { version: 'v2027-16', cacheName: 'jjining-office-v2027-16', updatedAtKst: '' }, appMetaLoaded = false;
+  let appMeta = { version: 'v2027-17', cacheName: 'jjining-office-v2027-17', updatedAtKst: '' }, appMetaLoaded = false;
   function applyAppVer() {
     const badge = $('app-ver');
     if (badge && appMeta.version) badge.textContent = appMeta.version;

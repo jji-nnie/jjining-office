@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 300" width="820" height="300" role="img" aria-label="외부 앱 피클과 뮤즈 복사 붙여넣기 3단계 협업 흐름">
+  <defs>
+    <style>
+      .t{font-family:'Paperlogy','Apple SD Gothic Neo','Malgun Gothic',sans-serif;fill:#5b2740}
+      .b{font-weight:700}
+      .w{fill:#ffffff}
+      .m{fill:#7d445d;font-size:12.5px}
+      .card{stroke:#5c1c42;stroke-width:2.5;rx:12}
+    </style>
+    <marker id="arr2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#5c1c42"/>
+    </marker>
+  </defs>
+  <rect width="820" height="300" rx="16" fill="#fff8fb" stroke="#5c1c42" stroke-width="3"/>
+  <text x="410" y="36" text-anchor="middle" class="t b" font-size="19">피클 · 뮤즈와 함께 완성하기 (3단계 바통 터치)</text>
+
+  <!-- Step 1 -->
+  <rect x="24" y="60" width="234" height="172" class="card" fill="#ffffff"/>
+  <rect x="38" y="74" width="66" height="24" rx="12" fill="#d92a67"/>
+  <text x="71" y="91" text-anchor="middle" class="t b w" font-size="13">1단계</text>
+  <text x="38" y="122" class="t b" font-size="16">지시서 자동 준비</text>
+  <text x="38" y="148" class="t" font-size="13">함께 만들기에서 초안이 나오면</text>
+  <text x="38" y="168" class="t" font-size="13">• 피클(일정·연락 확인)</text>
+  <text x="38" y="188" class="t" font-size="13">• 뮤즈(웹 조사·비교)</text>
+  <text x="38" y="212" class="m">질문 지시서가 자동으로 채워져요</text>
+
+  <line x1="262" y1="146" x2="290" y2="146" stroke="#5c1c42" stroke-width="3" marker-end="url(#arr2)"/>
+
+  <!-- Step 2 -->
+  <rect x="294" y="60" width="234" height="172" class="card" fill="#fff3c4"/>
+  <rect x="308" y="74" width="66" height="24" rx="12" fill="#d92a67"/>
+  <text x="341" y="91" text-anchor="middle" class="t b w" font-size="13">2단계</text>
+  <text x="308" y="122" class="t b" font-size="16">복사 + 앱 열기</text>
+  <text x="308" y="148" class="t" font-size="13">[지시서 복사 + 앱/사이트 열기]</text>
+  <text x="308" y="168" class="t" font-size="13">버튼을 누르면 민감정보 점검 후</text>
+  <text x="308" y="188" class="t" font-size="13">복사와 동시에 피클·뮤즈가 열려요.</text>
+  <text x="308" y="212" class="m">붙여넣어 답변을 받아 오세요</text>
+
+  <line x1="532" y1="146" x2="560" y2="146" stroke="#5c1c42" stroke-width="3" marker-end="url(#arr2)"/>
+
+  <!-- Step 3 -->
+  <rect x="564" y="60" width="232" height="172" class="card" fill="#e8fbf2"/>
+  <rect x="578" y="74" width="66" height="24" rx="12" fill="#1f8a64"/>
+  <text x="611" y="91" text-anchor="middle" class="t b w" font-size="13">3단계</text>
+  <text x="578" y="122" class="t b" font-size="16">붙여넣기 → 완성</text>
+  <text x="578" y="148" class="t" font-size="13">결과 칸에 답변을 붙여넣고</text>
+  <text x="578" y="168" class="t b" font-size="13">[결과 반영해 최종 문서 완성]</text>
+  <text x="578" y="188" class="t" font-size="13">버튼을 누르면 AI가 내용을</text>
+  <text x="578" y="208" class="t" font-size="13">한 문서로 자연스럽게 합쳐 줘요</text>
+
+  <!-- 하단 팁 -->
+  <rect x="24" y="246" width="772" height="38" rx="10" fill="#ffffff" stroke="#eab3c9" stroke-width="2"/>
+  <text x="410" y="270" text-anchor="middle" class="t" font-size="13.5">필요 없는 쪽(피클 또는 뮤즈)은 카드 오른쪽 체크를 풀고 한쪽 결과만 합칠 수도 있어요.</text>
+</svg>

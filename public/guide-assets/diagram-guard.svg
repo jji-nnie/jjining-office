@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 310" width="820" height="310" role="img" aria-label="보내기 전 확인 자동 가림 처리 흐름">
+  <defs>
+    <style>
+      .t{font-family:'Paperlogy','Apple SD Gothic Neo','Malgun Gothic',sans-serif;fill:#5b2740}
+      .b{font-weight:700}
+      .w{fill:#ffffff}
+      .m{fill:#7d445d;font-size:12.5px}
+      .card{stroke:#5c1c42;stroke-width:2.5;rx:12}
+    </style>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#5c1c42"/>
+    </marker>
+  </defs>
+  <rect width="820" height="310" rx="16" fill="#fff8fb" stroke="#5c1c42" stroke-width="3"/>
+  <text x="410" y="38" text-anchor="middle" class="t b" font-size="19">보내기 전 확인 — 민감한 정보 자동 가림 흐름</text>
+
+  <!-- Step 1 -->
+  <rect x="24" y="64" width="166" height="162" class="card" fill="#ffffff"/>
+  <circle cx="50" cy="90" r="14" fill="#d92a67"/>
+  <text x="50" y="95" text-anchor="middle" class="t b w" font-size="14">1</text>
+  <text x="72" y="95" class="t b" font-size="15">글 작성 후 전송</text>
+  <text x="38" y="128" class="t" font-size="13">AI에게 맡기기,</text>
+  <text x="38" y="148" class="t" font-size="13">회의 질문, 또는</text>
+  <text x="38" y="168" class="t" font-size="13">외부 앱 지시서</text>
+  <text x="38" y="188" class="t" font-size="13">복사 버튼을 눌러요</text>
+
+  <line x1="194" y1="145" x2="222" y2="145" stroke="#5c1c42" stroke-width="3" marker-end="url(#arr)"/>
+
+  <!-- Step 2 -->
+  <rect x="228" y="64" width="182" height="162" class="card" fill="#fff3c4"/>
+  <circle cx="254" cy="90" r="14" fill="#d92a67"/>
+  <text x="254" y="95" text-anchor="middle" class="t b w" font-size="14">2</text>
+  <text x="276" y="95" class="t b" font-size="15">자동 점검</text>
+  <text x="242" y="126" class="t" font-size="13">• 전화·주민·계좌번호</text>
+  <text x="242" y="146" class="t" font-size="13">• 주소·이메일·사업자</text>
+  <text x="242" y="166" class="t" font-size="13">• 내가 적어 둔 금지어</text>
+  <text x="242" y="186" class="t" font-size="13">• 대외비·기밀 문구</text>
+  <text x="242" y="210" class="m">자동으로 꼼꼼히 찾아요</text>
+
+  <line x1="414" y1="115" x2="444" y2="104" stroke="#5c1c42" stroke-width="3" marker-end="url(#arr)"/>
+  <line x1="414" y1="175" x2="444" y2="188" stroke="#5c1c42" stroke-width="3" marker-end="url(#arr)"/>
+
+  <!-- Branch A: 가림 처리 -->
+  <rect x="450" y="58" width="174" height="92" class="card" fill="#e8fbf2"/>
+  <circle cx="474" cy="82" r="13" fill="#1f8a64"/>
+  <text x="474" y="87" text-anchor="middle" class="t b w" font-size="13">A</text>
+  <text x="494" y="87" class="t b" font-size="14">자동 가림 전송</text>
+  <text x="464" y="112" class="t" font-size="12.5">민감한 부분을 가린 뒤</text>
+  <text x="464" y="131" class="t" font-size="12.5">안전하게 보내요 (추천)</text>
+
+  <!-- Branch B: 차단 -->
+  <rect x="450" y="162" width="174" height="74" class="card" fill="#ffe3ec"/>
+  <circle cx="474" cy="186" r="13" fill="#d92a67"/>
+  <text x="474" y="191" text-anchor="middle" class="t b w" font-size="13">B</text>
+  <text x="494" y="191" class="t b" font-size="14">비공개 문서 차단</text>
+  <text x="464" y="216" class="t" font-size="12.5">대외비·기밀 등은 전송 중단</text>
+
+  <line x1="628" y1="104" x2="654" y2="122" stroke="#5c1c42" stroke-width="3" marker-end="url(#arr)"/>
+
+  <!-- Step 4 -->
+  <rect x="660" y="64" width="136" height="162" class="card" fill="#d0c6ff"/>
+  <circle cx="684" cy="90" r="14" fill="#5c1c42"/>
+  <text x="684" y="95" text-anchor="middle" class="t b w" font-size="14">3</text>
+  <text x="706" y="95" class="t b" font-size="15">안심 전송</text>
+  <text x="674" y="130" class="t" font-size="13">가려진 글만</text>
+  <text x="674" y="150" class="t" font-size="13">외부로 나가요.</text>
+  <text x="674" y="182" class="m">원문 전송은</text>
+  <text x="674" y="200" class="m">2단계 체크 필수</text>
+
+  <!-- 하단 안내 -->
+  <rect x="24" y="248" width="772" height="44" rx="10" fill="#ffffff" stroke="#eab3c9" stroke-width="2"/>
+  <text x="410" y="275" text-anchor="middle" class="t" font-size="13.5">내가 등록한 '밖으로 보내면 안 되는 말'은 내 기기 안에만 보관되며 밖으로 나가지 않아요.</text>
+</svg>

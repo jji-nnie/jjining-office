@@ -1,5 +1,5 @@
 // 찌닝 오피스 PWA 서비스워커 : 업데이트 캐시 안전 처리 (HTML/JS/CSS Network-First, API/인증 캐시 제외)
-const CACHE_NAME = 'jjining-office-v2027-16';
+const CACHE_NAME = 'jjining-office-v2027-17';
 const APP_SHELL = [
   './',
   './index.html',
@@ -7,6 +7,18 @@ const APP_SHELL = [
   './version.json',
   './public/guide.html',
   './public/USER_GUIDE.md',
+  './public/guide-assets/screen-home.png',
+  './public/guide-assets/screen-work-todo.png',
+  './public/guide-assets/screen-work-jobs.png',
+  './public/guide-assets/screen-grow.png',
+  './public/guide-assets/screen-meet.png',
+  './public/guide-assets/screen-care.png',
+  './public/guide-assets/screen-backup-guide.png',
+  './public/guide-assets/diagram-overview.svg',
+  './public/guide-assets/diagram-guard.svg',
+  './public/guide-assets/diagram-overtime.svg',
+  './public/guide-assets/diagram-baton.svg',
+  './public/guide-assets/diagram-pwa.svg',
   './icon.svg',
   './decor.png',
   './data.js',

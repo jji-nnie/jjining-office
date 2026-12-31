@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 330" width="820" height="330" role="img" aria-label="하루 초과근무 기록 후 자동 계산 예시">
+  <defs>
+    <style>
+      .t{font-family:'Paperlogy','Apple SD Gothic Neo','Malgun Gothic',sans-serif;fill:#5b2740}
+      .b{font-weight:700}
+      .w{fill:#ffffff}
+      .m{fill:#7d445d;font-size:12.5px}
+      .card{stroke:#5c1c42;stroke-width:2.5;rx:10}
+    </style>
+  </defs>
+  <rect width="820" height="330" rx="16" fill="#fff8fb" stroke="#5c1c42" stroke-width="3"/>
+  <text x="410" y="36" text-anchor="middle" class="t b" font-size="19">하루 초과근무 기록 → 자동 계산 예시 (평일 08:30 ~ 21:55)</text>
+
+  <!-- 타임라인 바 -->
+  <text x="34" y="72" class="t b" font-size="14">1) 하루 시간표에서 정규근무(09:00~18:00)를 자동으로 빼요</text>
+  <rect x="34" y="84" width="752" height="54" rx="10" fill="#ffffff" stroke="#5c1c42" stroke-width="2.5"/>
+  <!-- 08:30~09:00 (30분, 1시간 미만 미인정) -->
+  <rect x="40" y="90" width="90" height="42" rx="6" fill="#ffe3ec" stroke="#d92a67" stroke-width="1.5"/>
+  <text x="85" y="109" text-anchor="middle" class="t b" font-size="12">08:30~09:00</text>
+  <text x="85" y="125" text-anchor="middle" class="m">30분 (1시간 미만)</text>
+
+  <!-- 09:00~18:00 (정규근무 제외) -->
+  <rect x="136" y="90" width="380" height="42" rx="6" fill="#f0e8ed" stroke="#93657a" stroke-width="1.5" stroke-dasharray="5 3"/>
+  <text x="326" y="110" text-anchor="middle" class="t b" font-size="13.5">09:00 ~ 18:00 정규근무 (자동 제외)</text>
+  <text x="326" y="126" text-anchor="middle" class="m">유연근무 날은 지정한 근무시간으로 제외해요</text>
+
+  <!-- 18:00~21:55 (퇴근 후 3시간 55분) -->
+  <rect x="522" y="90" width="258" height="42" rx="6" fill="#b6f0d8" stroke="#1f8a64" stroke-width="2"/>
+  <text x="651" y="109" text-anchor="middle" class="t b" font-size="13">18:00 ~ 21:55 (퇴근 후)</text>
+  <text x="651" y="126" text-anchor="middle" class="t b" font-size="12.5">3시간 55분</text>
+
+  <!-- 계산 단계 3카드 -->
+  <rect x="34" y="158" width="234" height="92" class="card" fill="#ffffff"/>
+  <text x="50" y="184" class="t b" font-size="14.5">① 조기출근 + 퇴근 후</text>
+  <text x="50" y="208" class="t" font-size="13">조기출근은 1시간 이상일 때 인정</text>
+  <text x="50" y="230" class="t b" font-size="14">합계 : 3시간 55분</text>
+
+  <text x="281" y="210" text-anchor="middle" class="t b" font-size="22">→</text>
+
+  <rect x="294" y="158" width="234" height="92" class="card" fill="#fff3c4"/>
+  <text x="310" y="184" class="t b" font-size="14.5">② 하루 1시간 공제</text>
+  <text x="310" y="208" class="t" font-size="13">평일 총합에서 1시간을 빼요</text>
+  <text x="310" y="230" class="t b" font-size="14">3시간 55분 − 1시간</text>
+
+  <text x="541" y="210" text-anchor="middle" class="t b" font-size="22">→</text>
+
+  <rect x="554" y="158" width="232" height="92" class="card" fill="#ffe3ec"/>
+  <text x="570" y="184" class="t b" font-size="14.5">③ 오늘 인정 초과근무</text>
+  <text x="670" y="224" text-anchor="middle" class="t b" font-size="26" fill="#d92a67">2시간 55분</text>
+
+  <!-- 하단 추가 규칙 -->
+  <rect x="34" y="266" width="752" height="46" rx="10" fill="#ffffff" stroke="#eab3c9" stroke-width="2"/>
+  <text x="410" y="286" text-anchor="middle" class="t b" font-size="13">• 주말·공휴일: 정규근무 제외 없이 쉰 시간만 빼고 모두 인정   • 새벽 5시 이전 종료: 다음 날 새벽으로 자동 계산</text>
+  <text x="410" y="304" text-anchor="middle" class="m">• 같은 날 여러 건 나눠서 입력 가능 · 하루 4시간 상한 없이 월 57시간 한도로 자동 합산</text>
+</svg>
