@@ -452,9 +452,66 @@
   function desk(box) {
     let was = null, draw; return why => { const j = S.view && store.can('jobs') ? store.get('jobs', S.view) : null; if (S.view && store.can('jobs') && !j) S.view = ''; if (was !== S.view) { was = S.view; box.replaceChildren(); $('body').scrollTop = 0; draw = S.view ? oneJob(box, S.view) : deskList(box); } draw(why); };
   }
+  function fontBar(onChange) {
+    const bar = el('div', { className: 'docbar' }), label = el('b', { textContent: '문서 글꼴' }), wrap = el('div', { className: 'chips' });
+    const draw = () => {
+      const cur = P.getFont();
+      wrap.replaceChildren(...Object.entries(P.FONTS).map(([k, name]) => {
+        const c = btn(name, () => { P.setFont(k); draw(); onChange?.(k); }, 'chip');
+        c.ariaPressed = String(cur == k); return c;
+      }));
+    };
+    draw(); bar.append(label, wrap); bar.draw = draw; return bar;
+  }
+  function templateBox(onPick) {
+    const head = el('summary', { textContent: '서식 3종 · 글꼴 설정 (업무보고 · 보도자료 · 기안문)' }), inner = el('div'), told = small(), prev = el('div'); told.role = 'status';
+    const box = el('details', { className: 'tplbox', open: !!S.tplBox }, head, inner);
+    let activePreview = '';
+    const renderPreview = () => {
+      if (!activePreview) { prev.replaceChildren(); return; }
+      const form = activePreview, sample = P.SAMPLES[form] || '';
+      const dl = ['한글', 'PDF'].map(k => btn(`샘플 ${k}`, async () => {
+        for (const x of dl) x.disabled = true; told.textContent = `${form} 샘플 ${k} 파일을 만드는 중이에요…`;
+        told.textContent = await P.save(k, sample, `${form} 샘플`, form);
+        for (const x of dl) x.disabled = false;
+      }));
+      const cp = btn('본문 복사', async () => {
+        try { await navigator.clipboard.writeText(P.plain(sample, form)); told.textContent = `${form} 샘플 본문을 복사했어요.`; }
+        catch { told.textContent = '복사할 수 없어요.'; }
+      });
+      prev.replaceChildren(
+        el('div', { className: 'row wrap', style: 'margin:8px 0 6px' }, el('b', { textContent: `${form} 미리보기 (${P.FONTS[P.getFont()]})` }), ...dl, cp, btn('닫기', () => { activePreview = ''; renderPreview(); })),
+        P.view(sample, form)
+      );
+    };
+    const draw = () => {
+      const fb = fontBar(() => renderPreview());
+      const rows = P.TPL_FORMS.map(form => {
+        const info = P.templateInfo(form);
+        const pickBtn = btn('이 서식 선택', () => { onPick?.(form); told.textContent = `"${form}" 서식을 선택했어요.`; }, 'btn');
+        const viewBtn = btn(activePreview == form ? '미리보기 닫기' : '미리보기', () => { activePreview = activePreview == form ? '' : form; draw(); });
+        const fileIn = el('input', { type: 'file', accept: '.hwpx', hidden: true });
+        fileIn.onchange = async () => {
+          const f = fileIn.files?.[0]; fileIn.value = ''; if (!f) return;
+          try { await P.uploadTemplate(form, f); told.textContent = `"${form}" 사용자 서식(${f.name})을 적용했어요.`; draw(); }
+          catch { told.textContent = '올바른 .hwpx 서식 파일인지 확인해 주세요.'; }
+        };
+        const upBtn = btn('.hwpx 교체', () => fileIn.click());
+        const resetBtn = info.kind == 'custom' ? [btn('기본 복원', () => { P.clearTemplate(form); told.textContent = `"${form}" 기본 서식으로 되돌렸어요.`; draw(); })] : [];
+        return el('div', { className: 'tpl-row' },
+          el('div', { className: 'tpl-head' }, el('b', { textContent: form }), el('span', { className: 'tpl-tag' + (info.kind == 'custom' ? ' custom' : ''), textContent: info.label })),
+          el('div', { className: 'row wrap', style: 'margin:0' }, pickBtn, viewBtn, upBtn, ...resetBtn, fileIn));
+      });
+      inner.replaceChildren(fb, ...rows, small('Paperlogy 9종(Thin~Black)과 경기천년 서체 간 전환이 가능하며, 기안문·협조전은 온나라 자동 입력 영역(결재선·문서번호·시행일자·공개구분)을 제외한 본문만 출력해요.'), told, prev);
+      renderPreview();
+    };
+    box.ontoggle = () => { S.tplBox = box.open; if (box.open) draw(); };
+    if (box.open) draw();
+    return box;
+  }
   function deskList(box) {
     const ext = el('div', { className: 'banner', hidden: true }), t = area('job-new', '맡길 일', 'order'), who = el('div'), kind = el('div'), go = btn('맡기기', () => { const text = t.value.trim(); if (!text) return t.focus(); guard(text, t, (x, ok) => { if (J.give(x, S.who, S.form, ok)) { t.value = S.order = ''; } }); }, 'btn hot wide'), info = el('p', { className: 'empty', role: 'status' }), list = el('div');
-    const general = small(GENERAL); box.append(ext, el('h3', { textContent: '무엇을 맡길까요?' }), kind, general, t, who, go, info, list, mineBox());
+    const general = small(GENERAL); box.append(ext, el('h3', { textContent: '무엇을 맡길까요?' }), kind, general, t, who, go, info, list, templateBox(f => { S.form = f; live.draw(); }), mineBox());
     return why => {
       if (why == 'text') return; const msg = aiNotice(); ext.hidden = !msg; ext.textContent = msg;
       const can = J.WHO.filter(J.ready); if (!can.includes(S.who)) S.who = can[0]; who.replaceChildren(el('div', { className: 'chips' }, ...can.map(w => { const c = btn(M.NAME[w], () => { S.who = w; live.draw(); }, 'chip'); c.ariaPressed = String(w == S.who); return c; })));
@@ -482,13 +539,14 @@
   }
   const intoFix = (field, key) => text => { field.value = S[key] = (field.value.trim() ? field.value.trim() + '\n' : '') + text; field.scrollIntoView({ block: 'center' }); field.focus({ preventScroll: true }); };
   function oneJob(box, id) {
-    const files = ['엑셀', 'PDF', '한글'].map(k => { const b = btn(k, async () => { const j = store.get('jobs', id); for (const x of files) x.disabled = true; told.textContent = k == '엑셀' ? '' : k + ' 파일을 만드는 중이에요…'; told.textContent = await P.save(k, J.last(j).text, j.text, j.form); for (const x of files) x.disabled = false; }); return b; }), told = small(), take = el('div', { className: 'take' }, el('b', { textContent: '파일로 받기' }), el('div', { className: 'row' }, ...files), told); told.role = 'status';
+    const fbar = fontBar(() => live?.draw());
+    const files = ['엑셀', 'PDF', '한글'].map(k => { const b = btn(k, async () => { const j = store.get('jobs', id); for (const x of files) x.disabled = true; told.textContent = k == '엑셀' ? '' : k + ' 파일을 만드는 중이에요…'; told.textContent = await P.save(k, J.last(j).text, j.text, j.form); for (const x of files) x.disabled = false; }); return b; }), told = small(), take = el('div', { className: 'take' }, el('b', { textContent: '파일로 받기' }), fbar, el('div', { className: 'row' }, ...files), told); told.role = 'status';
     const title = el('h3'), ul = el('ul'), info = el('p', { className: 'empty', role: 'status' }), stamp = el('p', { className: 'stamp', textContent: '승인' }), yes = btn('승인하기', () => { J.approve(id, true); }, 'btn hot'), undo = btn('승인 취소', () => J.approve(id, false)), copy = btn('결과 복사하기', async () => { const text = P.plain(P.split(J.last(store.get('jobs', id)).text)[0], store.get('jobs', id).form); try { await navigator.clipboard.writeText(text); copy.textContent = '복사했어요'; } catch { getSelection().selectAllChildren(ul.lastChild.querySelector('.words').firstChild); copy.textContent = '글을 길게 눌러 복사해 주세요'; } });
     if (S.fixing != id) { S.fixing = id; S.fix = ''; } const fix = area('job-fix', '고칠 점을 적어 주세요', 'fix'), back = btn('다시 시키기', () => { const text = fix.value.trim(); if (!text) return fix.focus(); guard(text, fix, (x, ok) => { if (J.again(id, x, ok)) fix.value = S.fix = ''; }); }), form = el('div', { className: 'fix' }, fix, back), more = btn('이어서 시키기', () => J.again(id), 'btn hot'), tools = el('div', { className: 'row wrap' }, yes, undo, copy, more), gone = btn('이 일 지우기', () => { const j = store.get('jobs', id); J.run.get(id)?.stop(); S.view = ''; remove('jobs', { id, ...j }, j.text); live.draw(); });
     const proof = proofBox(intoFix(fix, 'fix')); box.append(btn('‹ 목록으로', () => { S.view = ''; live.draw(); }), title, ul, info, stamp, tools, proof, take, ...(P.own3(store.get('jobs', id)?.form) ? [small(GENERAL)] : []), form, el('div', { className: 'row wrap' }, gone)); let seen = 0;
     return why => {
       const j = store.get('jobs', id), now = J.run.get(id); if (!j) return; if (why == 'text') { if (now && ul.lastChild) ul.lastChild.querySelector('p').textContent = now.text || '일하는 중이에요…'; return; }
-      const s = J.state({ id, ...j }); let n = 0; title.textContent = M.NAME[j.who] + '에게 맡긴 일';
+      const s = J.state({ id, ...j }); let n = 0; title.textContent = M.NAME[j.who] + '에게 맡긴 일'; fbar.draw();
       ul.replaceChildren(row('me', j.text, at(j.at)), ...j.log.map(l => l.by == 'me' ? row('me', l.text, `고칠 점, ${at(l.at)}`) : row(l.by, null, `${++n}번째 보고, ${at(l.at)}`, ...(j.ok ? [] : [draftTag(l.at)]), ...report(l, j.form))), ...(now ? [row(j.who, now.text || '일하는 중이에요…', '', btn('멈추기', () => now.stop()))] : []));
       info.textContent = J.errors.get(id) ?? (now ? '끝날 때까지 이 화면을 열어 두세요. 다른 방에 다녀와도 괜찮아요.' : s == 'stuck' ? '오피스가 닫혀서 일이 멈췄어요. 이어서 시켜 주세요.' : ''); stamp.hidden = undo.hidden = s != 'ok'; yes.hidden = form.hidden = s != 'report'; copy.hidden = !['report', 'ok'].includes(s); proof.hidden = copy.hidden; if (!proof.hidden) proof.fill(J.last(j).text, j.form, s == 'report'); take.hidden = copy.hidden || !P.canSave(); if (!take.hidden) files[0].hidden = !P.hasTable(J.last(j).text); more.hidden = s != 'stuck'; for (const b of [yes, undo, gone, back]) b.disabled = !store.can('jobs'); back.disabled ||= !J.ready(j.who); more.disabled ||= !J.ready(j.who); if (j.log.length != seen) { told.textContent = ''; copy.textContent = '결과 복사하기'; if (j.log.length > 1) setTimeout(() => ul.lastChild?.scrollIntoView({ block: 'start' })); seen = j.log.length; }
     };
@@ -501,7 +559,7 @@
   function teamList(box) {
     const ext = el('div', { className: 'banner', hidden: true }), t = area('team-new', '함께 만들 일', 'plan'), go = btn('함께 만들기', () => { const text = t.value.trim(); if (!text) return t.focus(); const part = G.roles().list.find(r => window.shield.stop ? window.shield.stop(r.part) : window.shield.scan(r.part).length); if (part) return say('맡은 부분의 이름에 보내면 안 되는 말이 있어요 : ' + part.part); guard(text, t, (x, ok) => { const id = G.give(x, ok, S.teamForm); if (id) { t.value = S.plan = ''; S.view = id; live.draw(); } }); }, 'btn hot wide'), info = el('p', { className: 'empty', role: 'status' }), list = el('div'), who = el('div'), fold = el('details', { className: 'roles', open: !!S.roles }, el('summary', { textContent: '누가 무엇을 맡을까요?' }), who); fold.ontoggle = () => S.roles = fold.open; t.placeholder = '예 : 3월에 주민 200명쯤 오는 야외 청렴 행사를 하려고 해. 예산은 300만 원';
     const kind = el('div'), general = small(GENERAL); S.teamForm ??= '업무보고'; const pick = () => { kind.replaceChildren(chips(J.DOCS ?? ['업무보고'], S.teamForm, f => { S.teamForm = f; pick(); })); kind.firstChild.classList.add('four'); general.hidden = !P.own3(S.teamForm); }; pick();
-    box.append(ext, el('h3', { textContent: '무엇을 함께 만들까요?' }), kind, general, t, fold, go, small('비서들이 서로의 답을 보지 않고 맡은 부분만 쓴 다음, 클로드가 고른 모양의 문서 하나로 합쳐요. 내부 자료나 개인 정보는 넣지 마세요.'), info, list, mineBox()); let drawn = '', filling = false; // taking a box away while it is being typed in saves it, which asks for another drawing
+    box.append(ext, el('h3', { textContent: '무엇을 함께 만들까요?' }), kind, general, t, fold, go, small('비서들이 서로의 답을 보지 않고 맡은 부분만 쓴 다음, 클로드가 고른 모양의 문서 하나로 합쳐요. 내부 자료나 개인 정보는 넣지 마세요.'), info, list, templateBox(f => { S.teamForm = f; pick(); }), mineBox()); let drawn = '', filling = false;
     const people = () => {
       const r = G.roles(), save = () => G.setRoles(r), lines = r.list.map((x, i) => { const n = el('input', { type: 'text', value: x.part, ariaLabel: `${i + 1}번째 맡을 부분`, placeholder: '맡을 부분', maxLength: 60 }); n.onchange = () => { x.part = n.value.trim(); save(); }; return el('div', { className: 'role' }, n, Object.assign(choose(G.WHO.map(w => [w, M.NAME[w]]), G.kind(x.part) == 'law' ? 'claude' : x.who, `${x.part || i + 1 + '번째 부분'} 맡을 비서`, v => { x.who = v; save(); }), { disabled: G.kind(x.part) == 'law' }), cross(`${x.part} 빼기`, () => { r.list.splice(i, 1); save(); })); });
       const p = el('input', { type: 'checkbox', checked: r.pickle }); p.onchange = () => { r.pickle = p.checked; save(); };
@@ -515,7 +573,8 @@
     };
   }
   function oneTeam(box, id) {
-    const files = ['한글', 'PDF', '엑셀'].map(k => btn(k, async () => { const j = store.get('team', id); for (const x of files) x.disabled = true; told.textContent = k == '엑셀' ? '' : k + ' 파일을 만드는 중이에요…'; told.textContent = await P.save(k, G.full(j), j.text, G.formOf(j)); for (const x of files) x.disabled = false; })), told = small(), take = el('div', { className: 'take' }, el('b', { textContent: '파일로 받기' }), el('div', { className: 'row' }, ...files), told); told.role = 'status';
+    const fbar = fontBar(() => live?.draw());
+    const files = ['한글', 'PDF', '엑셀'].map(k => btn(k, async () => { const j = store.get('team', id); for (const x of files) x.disabled = true; told.textContent = k == '엑셀' ? '' : k + ' 파일을 만드는 중이에요…'; told.textContent = await P.save(k, G.full(j), j.text, G.formOf(j)); for (const x of files) x.disabled = false; })), told = small(), take = el('div', { className: 'take' }, el('b', { textContent: '파일로 받기' }), fbar, el('div', { className: 'row' }, ...files), told); told.role = 'status';
     const mine = el('ul'), steps = el('ul', { className: 'steps' }), info = el('p', { className: 'empty', role: 'status' }), halt = btn('멈추기', () => G.run.get(id)?.stop()), go = btn('이어서 하기', () => G.again(id), 'btn hot'), out = el('div'), stamp = el('p', { className: 'stamp', textContent: '승인' }), yes = btn('승인하기', () => G.approve(id, true), 'btn hot'), undo = btn('승인 취소', () => G.approve(id, false)), write = btn('노션에 적기', () => G.note(id)), dates = el('ul'), hand = el('div', { hidden: true }), use = btn('피클 의견을 결과에 넣기', () => guard(`피클이 적은 날짜와 준비할 일을 일정과 체크리스트에 넣어 줘. 피클의 의견 : ${store.get('team', id).dates}`, null, (x, ok) => G.again(id, x, ok)));
     if (S.fixing != id) { S.fixing = id; S.fix = ''; } const fix = area('team-fix', '고칠 점을 적어 주세요', 'fix'), back = btn('고쳐 달라고 하기', () => { const text = fix.value.trim(); if (!text) return fix.focus(); guard(text, fix, (x, ok) => { if (G.again(id, x, ok)) fix.value = S.fix = ''; }); }), form = el('div', { className: 'fix' }, fix, back), proof = proofBox(intoFix(fix, 'fix')), gone = btn('지우기', () => { const j = store.get('team', id); G.run.get(id)?.stop(); S.view = ''; remove('team', { id, ...j }, j.text); live.draw(); }), raw = el('div');
     box.append(btn('‹ 목록으로', () => { S.view = ''; live.draw(); }), mine, steps, info, el('div', { className: 'row wrap' }, halt, go), out, stamp, el('div', { className: 'row wrap' }, yes, undo, write), proof, take, ...(P.own3(G.formOf(store.get('team', id))) ? [small(GENERAL)] : []), dates, hand, use, form, raw, el('div', { className: 'row wrap' }, gone)); let shown = '', older = '';
@@ -527,7 +586,8 @@
       steps.replaceChildren(...(j.roles.some(r => G.kind(r.part) == 'law') ? [mark('법령 도구 확인', now?.step == 'law' ? 'now' : j.lawAt ? 'done' : 'no')] : []), ...j.roles.map((r, i) => mark(`${r.part} : ${M.NAME[r.who]}`, j.got[i] ? 'done' : now?.on.has(i) ? 'now' : 'no')), mark('하나로 합치기 : 클로드', after('draft', j.draft)), mark('빠진 점 검토 : ' + M.NAME[j.review?.who ?? now?.who ?? 'gpt'], after('review', j.review)), mark('마무리 : 클로드', now?.step == 'fix' ? 'now' : after('final', ended)));
       info.textContent = now ? (now.stopped ? '멈추는 중이에요.' : STEP[now.step] + ' 끝날 때까지 이 화면을 열어 두세요.') : G.errors.get(id) ?? (s == 'stuck' && j.lawNo ? j.lawNo + ' 그래서 비서들은 아직 시작하지 않았어요.' : s == 'stuck' ? '오피스가 닫혀서 멈췄어요. 이어서 하면 남은 부분부터 해요.' : lost.length ? '빠진 부분이 있어요. 이어서 하면 채워서 다시 합쳐요.' : M.S.note && !j.noted ? M.S.note : '');
       halt.hidden = !now; halt.disabled = !!now?.stopped; go.hidden = !!now || !(s == 'stuck' || lost.length && s == 'report'); go.disabled = !G.can(); const free = ended && !now;
-      const key = JSON.stringify([l?.at, !!j.ok, j.got && Object.keys(j.got)]); if (key != shown) {
+      fbar.draw();
+      const key = JSON.stringify([l?.at, !!j.ok, j.got && Object.keys(j.got), P.getFont()]); if (key != shown) {
         shown = key; told.textContent = '';
         const lawLinks = ended && G.lawLinks ? G.lawLinks(j) : [];
         out.replaceChildren(...(ended ? [el('h3', { textContent: G.count(j) > 1 ? `결과물 (${G.count(j)}번째)` : '결과물' }), ...(j.ok ? [] : [draftTag(l.at)]), ...report({ text: G.full(j), fixed: l.fixed }, G.formOf(j)), ...(lawLinks.length ? [small('법령 원문 바로가기 : ', ...lawLinks.flatMap((x, k) => [k ? ', ' : '', link(x.url, x.label)]))] : []), ...(j.roles.some((r, i) => G.kind(r.part) == 'law' && j.got[i] && !j.got[i].laws?.length) ? [small('이번에는 법령 도구로 읽은 원문이 없어요. 법 부분은 그대로 쓰지 마세요.')] : []), small('법과 예산은 틀릴 수 있어요. 쓰기 전에 꼭 확인해 주세요.')] : []));

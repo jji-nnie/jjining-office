@@ -1,5 +1,5 @@
 // 찌닝 오피스 PWA 서비스워커 : 업데이트 캐시 안전 처리 (HTML/JS/CSS Network-First, API/인증 캐시 제외)
-const CACHE_NAME = 'jjining-office-v2027-10';
+const CACHE_NAME = 'jjining-office-v2027-11';
 const APP_SHELL = [
   './',
   './index.html',
@@ -65,7 +65,21 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // 이미지/정적 자산: Stale-While-Revalidate
+  // 폰트 파일(Paperlogy 9종·경기천년·나눔): 지연 로딩 + Cache-First로 재방문 시 트래픽 최소화
+  if (/\.(?:ttf|woff2?|otf)$/i.test(url.pathname)) {
+    event.respondWith(
+      caches.match(req).then(cached => cached || fetch(req).then(res => {
+        if (res && res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then(cache => cache.put(req, copy)).catch(() => {});
+        }
+        return res;
+      }))
+    );
+    return;
+  }
+
+  // 이미지/서식(.hwpx)/정적 자산: Stale-While-Revalidate
   event.respondWith(
     caches.match(req).then(cached => {
       const fresh = fetch(req).then(res => {
