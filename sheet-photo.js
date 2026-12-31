@@ -29,7 +29,7 @@ window.sheetPhoto = (() => {
     cv.onpointerdown = e => { if (ctrl) return; e.preventDefault(); from = at(e); hides.push([...from, 0, 0]); cv.setPointerCapture(e.pointerId); };
     cv.onpointermove = e => { if (!from) return; const [x, y] = at(e); hides[hides.length - 1] = [Math.min(x, from[0]), Math.min(y, from[1]), Math.abs(x - from[0]), Math.abs(y - from[1])]; draw(); };
     cv.onpointerup = cv.onpointercancel = () => { if (!from) return; from = null; const [, , w, h] = hides.at(-1); if (w < 4 || h < 4) hides.pop(); draw(); };
-    const whoLabel = () => M?.S?.claude == 'on' ? '클로드' : M?.S?.gemini == 'on' ? '제미나이' : M?.S?.gpt == 'on' ? '챗GPT' : 'AI 비서';
+    const whoLabel = () => M?.hasTools?.() ? '클로드' : M?.S?.gemini == 'on' ? '제미나이' : M?.S?.claude == 'on' ? '클로드' : M?.S?.gpt == 'on' ? '챗GPT' : 'AI 비서';
     const less = btn('마지막 가림 지우기', () => { hides.pop(); draw(); }), away = btn('사진 치우기', () => { ctrl?.abort(); pic = null; hides = []; cv.width = cv.height = 1; shown.hidden = true; pick.hidden = false; told.textContent = ''; }), go = btn('AI에게 읽어 달라고 하기', () => look(), 'btn hot wide'), halt = btn('멈추기', () => ctrl?.abort(), 'btn wide'); halt.hidden = true;
     const syncBtn = () => { go.textContent = `${whoLabel()}에게 읽어 달라고 하기`; };
     M?.on?.(() => syncBtn()); syncBtn();
@@ -45,7 +45,7 @@ window.sheetPhoto = (() => {
       const canSee = M?.canSee ? await M.canSee() : false;
       if (!canSee) {
         told.textContent = !window.claude?.use
-          ? '사진을 읽을 AI 비서(제미나이)가 아직 연결 전이에요. Vercel 환경변수에 GEMINI_API_KEY를 등록하거나, 아래 입력창에 여러 줄로 적어 일괄 반영해 주세요.'
+          ? '사진을 읽을 AI 비서가 아직 연결 전이에요. Vercel 환경변수(GEMINI_API_KEY, ANTHROPIC_API_KEY 또는 OPENAI_API_KEY)를 등록하거나, 아래 입력창에 여러 줄로 적어 일괄 반영해 주세요.'
           : '지금 이 화면에서는 AI에게 사진을 보낼 수 없어요. 오피스를 닫았다가 다시 열어 주세요.';
         return;
       }

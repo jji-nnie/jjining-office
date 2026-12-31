@@ -1,5 +1,5 @@
 // Vercel Serverless Function: /api/ai
-// 세션 쿠키 인증 통과 후 서버 환경변수(GEMINI_API_KEY, OPENAI_API_KEY)로만 AI API를 호출하는 보안 프록시
+// 세션 쿠키 인증 통과 후 서버 환경변수(ANTHROPIC_API_KEY, GEMINI_API_KEY, OPENAI_API_KEY)로만 AI API를 호출하는 보안 프록시
 const {
   isPasswordConfigured,
   verifyRequestSession,
@@ -11,6 +11,8 @@ const {
 
 const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
 const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
+const DEFAULT_ANTHROPIC_MODEL = 'claude-sonnet-5-6';
+const ANTHROPIC_API_VERSION = '2023-06-01';
 const ALLOWED_MIME = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp']);
 const MAX_BODY_BYTES = 8 * 1024 * 1024; // 8MB (마스킹된 근무표 PNG 포함)
 const UPSTREAM_TIMEOUT_MS = 55000;
@@ -20,9 +22,12 @@ function getProviderConfigs() {
   const geminiModel = String(process.env.GEMINI_MODEL || '').trim() || DEFAULT_GEMINI_MODEL;
   const openaiKey = String(process.env.OPENAI_API_KEY || '').trim();
   const openaiModel = String(process.env.OPENAI_MODEL || '').trim() || DEFAULT_OPENAI_MODEL;
+  const anthropicKey = String(process.env.ANTHROPIC_API_KEY || '').trim();
+  const anthropicModel = String(process.env.ANTHROPIC_MODEL || '').trim() || DEFAULT_ANTHROPIC_MODEL;
   return {
     gemini: { apiKey: geminiKey, model: geminiModel, configured: geminiKey.length > 0 },
-    openai: { apiKey: openaiKey, model: openaiModel, configured: openaiKey.length > 0 }
+    openai: { apiKey: openaiKey, model: openaiModel, configured: openaiKey.length > 0 },
+    claude: { apiKey: anthropicKey, model: anthropicModel, configured: anthropicKey.length > 0 }
   };
 }
 
@@ -240,6 +245,127 @@ function mapOpenAIError(status, errObj = {}, model = '') {
   };
 }
 
+// ---- Anthropic (Claude Messages API)
+function buildAnthropicPayload(body, model) {
+  const raw = [];
+  if (Array.isArray(body.messages) && body.messages.length) {
+    for (const msg of body.messages.slice(-20)) {
+      const role = msg?.role === 'assistant' || msg?.role === 'model' ? 'assistant' : 'user';
+      const text = String(msg?.text ?? msg?.content ?? '').trim();
+      const img = normalizeImage(msg?.image);
+      const blocks = [];
+      if (text) blocks.push({ type: 'text', text });
+      if (img) blocks.push({ type: 'image', source: { type: 'base64', media_type: img.mimeType, data: img.data } });
+      if (blocks.length) raw.push({ role, blocks });
+    }
+  }
+
+  const promptText = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+  const extraImages = collectExtraImages(body);
+  if (promptText || extraImages.length) {
+    const blocks = [];
+    if (promptText) blocks.push({ type: 'text', text: promptText });
+    for (const img of extraImages) {
+      blocks.push({ type: 'image', source: { type: 'base64', media_type: img.mimeType, data: img.data } });
+    }
+    raw.push({ role: 'user', blocks });
+  }
+
+  if (!raw.length) return null;
+
+  // Anthropic Messages API requires alternating roles starting with 'user'
+  const merged = [];
+  for (const item of raw) {
+    if (!merged.length && item.role !== 'user') continue;
+    const prev = merged[merged.length - 1];
+    if (prev && prev.role === item.role) {
+      prev.blocks.push(...item.blocks);
+    } else {
+      merged.push({ role: item.role, blocks: [...item.blocks] });
+    }
+  }
+  if (!merged.length) return null;
+
+  const messages = merged.map(m => ({
+    role: m.role,
+    content: m.blocks.length === 1 && m.blocks[0].type === 'text' ? m.blocks[0].text : m.blocks
+  }));
+
+  const maxTokens = (typeof body.maxOutputTokens === 'number' && Number.isInteger(body.maxOutputTokens) && body.maxOutputTokens > 0)
+    ? Math.min(8192, body.maxOutputTokens)
+    : 4096;
+
+  const payload = { model, max_tokens: maxTokens, messages };
+  const system = typeof body.system === 'string' ? body.system.trim() : '';
+  if (system) payload.system = system;
+  if (typeof body.temperature === 'number' && Number.isFinite(body.temperature)) {
+    payload.temperature = Math.max(0, Math.min(1, body.temperature));
+  }
+  return payload;
+}
+
+function extractAnthropicText(data) {
+  const blocks = Array.isArray(data?.content) ? data.content : [];
+  const text = blocks
+    .filter(b => b?.type === 'text' && typeof b?.text === 'string')
+    .map(b => b.text)
+    .join('')
+    .trim();
+  return { text, stopReason: data?.stop_reason || '' };
+}
+
+function mapAnthropicError(status, errObj = {}, model = '') {
+  const errType = String(errObj?.type || '');
+  const msg = String(errObj?.message || '');
+  if (/credit balance is too low|insufficient.*credit|billing|purchase credits/i.test(msg)) {
+    return {
+      status: 402,
+      code: 'insufficient_credit',
+      error: '클로드 API 잔액이 부족해요. Anthropic Console 결제 화면에서 크레딧을 확인·충전해 주세요.'
+    };
+  }
+  if (status === 429 || errType === 'rate_limit_error' || /rate limit/i.test(msg)) {
+    return {
+      status: 429,
+      code: 'rate_limited',
+      error: '클로드 요청 한도가 잠시 찼어요. 잠시 뒤에 다시 시도해 주세요.'
+    };
+  }
+  if (status === 529 || errType === 'overloaded_error' || /overloaded/i.test(msg)) {
+    return {
+      status: 503,
+      code: 'overloaded',
+      error: '클로드 서버가 잠시 혼잡해요. 잠시 뒤에 다시 시도해 주세요.'
+    };
+  }
+  if (status === 401 || status === 403 || errType === 'authentication_error' || errType === 'permission_error' || /invalid x-api-key|api key/i.test(msg)) {
+    return {
+      status: 502,
+      code: 'invalid_key',
+      error: '클로드 API 키가 올바르지 않거나 권한이 없어요. Vercel 환경변수(ANTHROPIC_API_KEY)를 확인해 주세요.'
+    };
+  }
+  if (status === 404 || errType === 'not_found_error' || /model.*not found/i.test(msg)) {
+    return {
+      status: 502,
+      code: 'model_not_found',
+      error: `클로드 모델(${model})을 찾을 수 없어요. Vercel 환경변수 ANTHROPIC_MODEL 설정을 확인해 주세요.`
+    };
+  }
+  if (status === 400 || errType === 'invalid_request_error') {
+    return {
+      status: 400,
+      code: 'bad_request',
+      error: '요청 내용을 클로드가 처리하지 못했어요. 글 내용을 다시 확인해 주세요.'
+    };
+  }
+  return {
+    status: 502,
+    code: 'upstream_error',
+    error: '클로드 서버에서 일시적인 오류가 발생했어요. 잠시 뒤에 다시 시도해 주세요.'
+  };
+}
+
 module.exports = async (req, res) => {
   const method = (req.method || 'GET').toUpperCase();
 
@@ -264,10 +390,10 @@ module.exports = async (req, res) => {
     return sendJson(res, 200, {
       ok: true,
       providers: {
+        claude: { configured: cfg.claude.configured, model: cfg.claude.model },
         gemini: { configured: cfg.gemini.configured, model: cfg.gemini.model },
         openai: { configured: cfg.openai.configured, model: cfg.openai.model },
-        gpt: { configured: cfg.openai.configured, model: cfg.openai.model },
-        claude: { configured: false }
+        gpt: { configured: cfg.openai.configured, model: cfg.openai.model }
       }
     });
   }
@@ -287,14 +413,15 @@ module.exports = async (req, res) => {
   }
 
   const rawProvider = String(body?.provider || 'gemini').toLowerCase();
-  const provider = rawProvider === 'gpt' || rawProvider === 'chatgpt' ? 'openai' : rawProvider;
+  const provider = (rawProvider === 'gpt' || rawProvider === 'chatgpt')
+    ? 'openai'
+    : (rawProvider === 'anthropic' ? 'claude' : rawProvider);
 
-  if (provider !== 'gemini' && provider !== 'openai') {
-    const label = provider === 'claude' ? '클로드' : rawProvider;
+  if (provider !== 'gemini' && provider !== 'openai' && provider !== 'claude') {
     return sendJson(res, 400, {
       ok: false,
       code: 'provider_not_connected',
-      error: `${label}는 아직 연결 전이에요. 연결된 비서(제미나이·챗GPT)를 선택해 주세요.`
+      error: `${rawProvider}는 아직 연결 전이에요. 연결된 비서(클로드·제미나이·챗GPT)를 선택해 주세요.`
     });
   }
 
@@ -351,6 +478,63 @@ module.exports = async (req, res) => {
         return sendJson(res, 504, { ok: false, code: 'timeout', error: '제미나이 응답 시간이 초과되었어요. 내용을 조금 줄여서 다시 시도해 주세요.' });
       }
       return sendJson(res, 502, { ok: false, code: 'network_error', error: '제미나이 서버에 연결하지 못했어요. 잠시 뒤에 다시 시도해 주세요.' });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  if (provider === 'claude') {
+    if (!cfg.claude.configured) {
+      return sendJson(res, 503, {
+        ok: false,
+        code: 'missing_api_key',
+        error: '클로드 API 키가 아직 설정되지 않았어요. Vercel 환경변수에 ANTHROPIC_API_KEY를 등록해 주세요.'
+      });
+    }
+    const payload = buildAnthropicPayload(body, cfg.claude.model);
+    if (!payload) {
+      return sendJson(res, 400, { ok: false, code: 'empty_prompt', error: '질문 내용을 함께 보내 주세요.' });
+    }
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), UPSTREAM_TIMEOUT_MS);
+    try {
+      const upstream = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': cfg.claude.apiKey,
+          'anthropic-version': ANTHROPIC_API_VERSION
+        },
+        body: JSON.stringify(payload),
+        signal: ctrl.signal
+      });
+      const rawText = await upstream.text();
+      let data = null;
+      try { data = JSON.parse(rawText); } catch { /* non-JSON */ }
+      if (!upstream.ok) {
+        const mapped = mapAnthropicError(upstream.status, data?.error || { message: rawText.slice(0, 200) }, cfg.claude.model);
+        return sendJson(res, mapped.status, { ok: false, code: mapped.code, error: mapped.error });
+      }
+      const { text, stopReason } = extractAnthropicText(data);
+      if (!text) {
+        return sendJson(res, 422, {
+          ok: false,
+          code: 'empty_response',
+          error: '클로드가 답변을 만들지 못했어요. 표현을 조금 바꿔서 다시 시도해 주세요.'
+        });
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        provider: 'claude',
+        model: cfg.claude.model,
+        text,
+        truncated: stopReason === 'max_tokens'
+      });
+    } catch (e) {
+      if (ctrl.signal.aborted || e?.name === 'AbortError') {
+        return sendJson(res, 504, { ok: false, code: 'timeout', error: '클로드 응답 시간이 초과되었어요. 내용을 조금 줄여서 다시 시도해 주세요.' });
+      }
+      return sendJson(res, 502, { ok: false, code: 'network_error', error: '클로드 서버에 연결하지 못했어요. 잠시 뒤에 다시 시도해 주세요.' });
     } finally {
       clearTimeout(timer);
     }

@@ -6,12 +6,13 @@ window.meeting = (() => {
   const RELAY = 'jjining relay', LAW = '법령(Korean law)'; // the connectors' names in claude.ai
   const ROUNDS = [1, 2, 3, 5];
   const S = { claude: 'wait', notion: 'wait', gemini: 'wait', gpt: 'wait', relay: 'no', models: {}, busy: null, run: null, plan: { n: 3, off: [] }, error: '', note: '', looking: false }, ears = [];
-  const apiAi = { gemini: false, gpt: false };
+  const apiAi = { claude: false, gemini: false, gpt: false };
   try { const p = JSON.parse(localStorage['office-talk']); if (ROUNDS.includes(p.n) && Array.isArray(p.off)) S.plan = { n: p.n, off: p.off.filter(w => w == 'gemini' || w == 'gpt') }; } catch { /* first visit */ }
   const plan = part => { Object.assign(S.plan, part); try { localStorage['office-talk'] = JSON.stringify(S.plan); } catch { /* only for this visit */ } tell(); };
   const tell = () => { ears.forEach(f => f()); show(); };
   let sample = null, mcp = null, relay = null, law = null, link = null, knock = null;
-  const host = () => sample ? 'claude' : apiAi.gemini ? 'gemini' : apiAi.gpt ? 'gpt' : '';
+  const host = () => sample || apiAi.claude ? 'claude' : apiAi.gemini ? 'gemini' : apiAi.gpt ? 'gpt' : '';
+  const hasTools = () => !!(sample && mcp);
 
   const all = () => store.all('meetings').reverse(), latest = () => all()[0];
   const mark = (m, r) => m.tag + (r > 1 ? ` (${r})` : '');
@@ -141,7 +142,7 @@ window.meeting = (() => {
         whole = i == n - 1 && !run.stopped;
       }
     } else {
-      const speakers = ['gemini', 'gpt'].filter(w => apiAi[w] && !S.plan.off.includes(w));
+      const speakers = ['claude', 'gemini', 'gpt'].filter(w => apiAi[w] && !S.plan.off.includes(w));
       if (!speakers.length && host()) speakers.push(host());
       for (let i = 0; i < n && !run.stopped; i++) {
         run.at = i + 1; let spokeAny = false;
@@ -187,7 +188,7 @@ window.meeting = (() => {
   }
   const canSearch = async () => { try { return !!(await sample?.limits?.())?.webSearch; } catch { return false; } };
   const canSee = async () => {
-    if (apiAi.gemini) return true;
+    if (apiAi.gemini || apiAi.claude) return true;
     try { if ((await sample?.limits?.())?.images) return true; } catch { /* ignore */ }
     return apiAi.gpt;
   };
@@ -195,8 +196,8 @@ window.meeting = (() => {
     if (sample) {
       try { if ((await sample.limits?.())?.images) return (await think(prompt, system, signal, () => {}, { images: [blob] })).text; } catch { /* fallback to api */ }
     }
-    const who = apiAi.gemini ? 'gemini' : apiAi.gpt ? 'gpt' : '';
-    if (!who) throw { told: '사진을 읽을 AI 비서(제미나이)가 아직 연결 전이에요.' };
+    const who = apiAi.gemini ? 'gemini' : apiAi.claude ? 'claude' : apiAi.gpt ? 'gpt' : '';
+    if (!who) throw { told: '사진을 읽을 AI 비서가 아직 연결 전이에요.' };
     const data = await blobToB64(blob);
     return callApiAi(who, { prompt, system, image: { mimeType: blob.type || 'image/png', data } }, signal);
   }
@@ -212,7 +213,11 @@ window.meeting = (() => {
   const articled = t => /^\s*제\d+조/m.test(t) && !/NOT_FOUND|UNCONFIRMED|UPSTREAM/.test(t.slice(0, 400));
   async function askLaw(tool, input, signal, more) { const r = await law.callTool(LAW, tool, input, { signal, ...more }), t = typeof r.payload == 'string' ? r.payload : r.result?.content?.map(c => c.text ?? '').join('\n') || JSON.stringify(r.payload ?? ''); if (!t.trim()) throw new Error('결과가 없어요.'); return t; }
   async function solo(who, prompt, system, signal, onText) {
-    if (who == 'claude') return (await think(prompt, system, signal, onText)).text;
+    if (who == 'claude') {
+      if (sample) return (await think(prompt, system, signal, onText)).text;
+      if (apiAi.claude) return callApiAi('claude', { prompt, system }, signal);
+      throw { told: '클로드는 아직 연결 전이에요.' };
+    }
     if (apiAi[who]) return callApiAi(who, { prompt, system }, signal);
     if (!relay) throw { told: `${NAME[who] || who}는 아직 연결 전이에요.` };
     const ctrl = new AbortController(), end = () => ctrl.abort(), late = setTimeout(end, 90000); signal.addEventListener('abort', end);
@@ -379,9 +384,9 @@ window.meeting = (() => {
     if (window.claude?.use) return;
     if (store.S.mode != 'api' || !store.S.user) {
       aiSynced = false;
-      const had = apiAi.gemini || apiAi.gpt || S.gemini == 'wait' || S.gpt == 'wait';
-      apiAi.gemini = apiAi.gpt = false;
-      S.gemini = 'no'; S.gpt = 'no'; S.relay = 'no'; S.models = {};
+      const had = apiAi.claude || apiAi.gemini || apiAi.gpt || S.claude == 'wait' || S.gemini == 'wait' || S.gpt == 'wait';
+      apiAi.claude = apiAi.gemini = apiAi.gpt = false;
+      S.claude = 'no'; S.gemini = 'no'; S.gpt = 'no'; S.relay = 'no'; S.models = {};
       if (had) tell();
       return;
     }
@@ -391,22 +396,25 @@ window.meeting = (() => {
       const res = await fetch('/api/ai', { credentials: 'same-origin', cache: 'no-store' });
       const data = res.ok ? await res.json().catch(() => null) : null;
       if (data?.ok && data.providers) {
+        apiAi.claude = !!data.providers.claude?.configured;
         apiAi.gemini = !!data.providers.gemini?.configured;
         apiAi.gpt = !!data.providers.openai?.configured;
+        S.claude = apiAi.claude ? 'on' : 'no';
         S.gemini = apiAi.gemini ? 'on' : 'no';
         S.gpt = apiAi.gpt ? 'on' : 'no';
         S.models = {
+          ...(data.providers.claude?.model ? { claude: data.providers.claude.model } : {}),
           ...(data.providers.gemini?.model ? { gemini: data.providers.gemini.model } : {}),
           ...(data.providers.openai?.model ? { gpt: data.providers.openai.model } : {})
         };
         aiSynced = true;
       } else {
-        apiAi.gemini = apiAi.gpt = false;
-        S.gemini = 'no'; S.gpt = 'no'; S.models = {};
+        apiAi.claude = apiAi.gemini = apiAi.gpt = false;
+        S.claude = 'no'; S.gemini = 'no'; S.gpt = 'no'; S.models = {};
       }
     } catch {
-      apiAi.gemini = apiAi.gpt = false;
-      S.gemini = 'no'; S.gpt = 'no';
+      apiAi.claude = apiAi.gemini = apiAi.gpt = false;
+      S.claude = 'no'; S.gemini = 'no'; S.gpt = 'no';
     } finally {
       aiChecking = false;
       tell();
@@ -419,9 +427,9 @@ window.meeting = (() => {
   });
   (async () => {
     if (!window.claude?.use) {
-      S.claude = 'no'; S.notion = 'no'; S.relay = 'no';
+      S.notion = 'no'; S.relay = 'no';
       if (store.S.mode == 'api' && store.S.user) await refreshAi();
-      else { S.gemini = 'no'; S.gpt = 'no'; tell(); }
+      else { S.claude = 'no'; S.gemini = 'no'; S.gpt = 'no'; tell(); }
       return;
     }
     try { sample = await window.claude?.use?.('sample') ?? null; } catch { /* stays off */ } S.claude = sample ? 'on' : 'no'; tell();
@@ -429,5 +437,5 @@ window.meeting = (() => {
     S.relay = relay ? 'on' : 'no'; S.gemini = relay ? 'on' : 'no'; S.gpt = relay ? store.can('meetings') && all().some(m => m.turns.some(t => t.who == 'gpt')) ? 'on' : 'maybe' : 'no'; S.notion = mcp ? 'on' : 'no'; follow(); tell(); catchUp();
   })();
   const leave = id => { if (S.run?.id == id) S.run.stop(); else if (S.busy?.id == id) S.busy.stop(); S.error = S.note = ''; }; // 찌닝 deletes this meeting : nobody goes on talking about it
-  return { S, host, refreshAi, seeImage, leave, revise, words: mine, drop, back, alone: m => !!m.page || !old(m), URL, PAGE, urlOf, nameOf, NAME, HINT, solo, think, canSearch, canSee, checkLaw, articled, law: askLaw, put, follow, on: f => ears.push(f), all, latest, rounds, turn, mark, waiting, missing, start, more, sum, plan, ROUNDS, record, look, show, openDoor, doorOf, outside, isWriting: () => writing, test: { safe, section, compose } };
+  return { S, host, hasTools, refreshAi, seeImage, leave, revise, words: mine, drop, back, alone: m => !!m.page || !old(m), URL, PAGE, urlOf, nameOf, NAME, HINT, solo, think, canSearch, canSee, checkLaw, articled, law: askLaw, put, follow, on: f => ears.push(f), all, latest, rounds, turn, mark, waiting, missing, start, more, sum, plan, ROUNDS, record, look, show, openDoor, doorOf, outside, isWriting: () => writing, test: { safe, section, compose } };
 })();

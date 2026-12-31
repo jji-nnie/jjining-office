@@ -611,7 +611,7 @@ window.papers = (() => {
   }
   return {
     FONTS, SAMPLES, TPL_FORMS: ['업무보고', '보도자료', '기안문·협조전'],
-    getFont, setFont, onFont, templateInfo, uploadTemplate, clearTemplate, loadTemplate,
+    getFont, setFont, onFont, hasTemplate: form => !!TPL_KEY[form], templateInfo, uploadTemplate, clearTemplate, loadTemplate,
     split, plain, own3, parse, sort, dress, sums, check, view, xlsx, pdf, hwpx, save,
     canSave: () => true, hasTable: t => parse(t).some(b => b.t == 'table')
   };
