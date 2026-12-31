@@ -1,0 +1,414 @@
+// Vercel Serverless Function: /api/ai
+// 세션 쿠키 인증 통과 후 서버 환경변수(GEMINI_API_KEY, OPENAI_API_KEY)로만 AI API를 호출하는 보안 프록시
+const {
+  isPasswordConfigured,
+  verifyRequestSession,
+  setSessionCookie,
+  checkSameOrigin,
+  readJsonBody,
+  sendJson
+} = require('./_lib/auth');
+
+const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
+const ALLOWED_MIME = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp']);
+const MAX_BODY_BYTES = 8 * 1024 * 1024; // 8MB (마스킹된 근무표 PNG 포함)
+const UPSTREAM_TIMEOUT_MS = 55000;
+
+function getProviderConfigs() {
+  const geminiKey = String(process.env.GEMINI_API_KEY || '').trim();
+  const geminiModel = String(process.env.GEMINI_MODEL || '').trim() || DEFAULT_GEMINI_MODEL;
+  const openaiKey = String(process.env.OPENAI_API_KEY || '').trim();
+  const openaiModel = String(process.env.OPENAI_MODEL || '').trim() || DEFAULT_OPENAI_MODEL;
+  return {
+    gemini: { apiKey: geminiKey, model: geminiModel, configured: geminiKey.length > 0 },
+    openai: { apiKey: openaiKey, model: openaiModel, configured: openaiKey.length > 0 }
+  };
+}
+
+function normalizeImage(img) {
+  if (!img) return null;
+  if (typeof img === 'string') {
+    const m = /^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/.exec(img.trim());
+    if (!m) return null;
+    const mimeType = m[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : m[1].toLowerCase();
+    if (!ALLOWED_MIME.has(mimeType)) return null;
+    return { mimeType, data: m[2].replace(/\s+/g, '') };
+  }
+  if (typeof img === 'object' && typeof img.data === 'string' && img.data.trim()) {
+    const rawMime = String(img.mimeType || img.type || 'image/png').toLowerCase();
+    const mimeType = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+    if (!ALLOWED_MIME.has(mimeType)) return null;
+    const data = img.data.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '').replace(/\s+/g, '');
+    if (!data) return null;
+    return { mimeType, data };
+  }
+  return null;
+}
+
+function collectExtraImages(body) {
+  const out = [];
+  if (body?.image) {
+    const img = normalizeImage(body.image);
+    if (img) out.push(img);
+  }
+  if (Array.isArray(body?.images)) {
+    for (const raw of body.images.slice(0, 4)) {
+      const img = normalizeImage(raw);
+      if (img) out.push(img);
+    }
+  }
+  return out;
+}
+
+// ---- Gemini (Google Generative Language REST API)
+function buildGeminiPayload(body) {
+  const contents = [];
+  if (Array.isArray(body.messages) && body.messages.length) {
+    for (const msg of body.messages.slice(-20)) {
+      const role = msg?.role === 'model' || msg?.role === 'assistant' ? 'model' : 'user';
+      const text = String(msg?.text ?? msg?.content ?? '').trim();
+      const parts = [];
+      if (text) parts.push({ text });
+      const img = normalizeImage(msg?.image);
+      if (img) parts.push({ inlineData: img });
+      if (parts.length) contents.push({ role, parts });
+    }
+  }
+
+  const promptText = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+  const extraImages = collectExtraImages(body);
+  if (promptText || extraImages.length) {
+    const parts = [];
+    if (promptText) parts.push({ text: promptText });
+    for (const img of extraImages) parts.push({ inlineData: img });
+    if (contents.length && contents[contents.length - 1].role === 'user') {
+      contents[contents.length - 1].parts.push(...parts);
+    } else {
+      contents.push({ role: 'user', parts });
+    }
+  }
+
+  if (!contents.length) return null;
+
+  const payload = { contents };
+  const system = typeof body.system === 'string' ? body.system.trim() : '';
+  if (system) payload.systemInstruction = { parts: [{ text: system }] };
+
+  const genCfg = {};
+  if (typeof body.temperature === 'number' && Number.isFinite(body.temperature)) {
+    genCfg.temperature = Math.max(0, Math.min(2, body.temperature));
+  }
+  if (typeof body.maxOutputTokens === 'number' && Number.isInteger(body.maxOutputTokens) && body.maxOutputTokens > 0) {
+    genCfg.maxOutputTokens = Math.min(8192, body.maxOutputTokens);
+  }
+  if (Object.keys(genCfg).length) payload.generationConfig = genCfg;
+  return payload;
+}
+
+function extractGeminiText(data) {
+  const cand = data?.candidates?.[0];
+  const parts = cand?.content?.parts;
+  if (!Array.isArray(parts)) return { text: '', finishReason: cand?.finishReason || data?.promptFeedback?.blockReason || '' };
+  const text = parts
+    .filter(p => typeof p?.text === 'string' && !p.thought)
+    .map(p => p.text)
+    .join('')
+    .trim();
+  return { text, finishReason: cand?.finishReason || '' };
+}
+
+function mapGeminiError(status, detail = '', model = '') {
+  const msg = String(detail || '');
+  if (status === 429 || /RESOURCE_EXHAUSTED|quota|rate limit/i.test(msg)) {
+    return { status: 429, code: 'rate_limited', error: '제미나이 무료 사용 한도가 잠시 찼어요. 잠시 뒤에 다시 시도해 주세요.' };
+  }
+  if (status === 401 || status === 403 || /API_KEY_INVALID|PERMISSION_DENIED/i.test(msg)) {
+    return { status: 502, code: 'invalid_key', error: '제미나이 API 키가 올바르지 않거나 권한이 없어요. Vercel 환경변수(GEMINI_API_KEY)를 확인해 주세요.' };
+  }
+  if (status === 404 || /NOT_FOUND|is not found for API version/i.test(msg)) {
+    return { status: 502, code: 'model_not_found', error: `제미나이 모델(${model})을 찾을 수 없어요. Vercel 환경변수 GEMINI_MODEL 설정을 확인해 주세요.` };
+  }
+  if (status === 400) {
+    return { status: 400, code: 'bad_request', error: '요청 내용을 제미나이가 처리하지 못했어요. 글이나 사진을 다시 확인해 주세요.' };
+  }
+  return { status: 502, code: 'upstream_error', error: '제미나이 서버에서 일시적인 오류가 발생했어요. 잠시 뒤에 다시 시도해 주세요.' };
+}
+
+// ---- OpenAI (ChatGPT Chat Completions API)
+function buildOpenAIPayload(body, model) {
+  const messages = [];
+  const system = typeof body.system === 'string' ? body.system.trim() : '';
+  if (system) messages.push({ role: 'system', content: system });
+
+  if (Array.isArray(body.messages) && body.messages.length) {
+    for (const msg of body.messages.slice(-20)) {
+      const role = msg?.role === 'assistant' || msg?.role === 'model' ? 'assistant' : 'user';
+      const text = String(msg?.text ?? msg?.content ?? '').trim();
+      const img = normalizeImage(msg?.image);
+      if (img) {
+        const parts = [];
+        if (text) parts.push({ type: 'text', text });
+        parts.push({ type: 'image_url', image_url: { url: `data:${img.mimeType};base64,${img.data}` } });
+        messages.push({ role, content: parts });
+      } else if (text) {
+        messages.push({ role, content: text });
+      }
+    }
+  }
+
+  const promptText = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+  const extraImages = collectExtraImages(body);
+  if (promptText || extraImages.length) {
+    if (extraImages.length) {
+      const parts = [];
+      if (promptText) parts.push({ type: 'text', text: promptText });
+      for (const img of extraImages) {
+        parts.push({ type: 'image_url', image_url: { url: `data:${img.mimeType};base64,${img.data}` } });
+      }
+      messages.push({ role: 'user', content: parts });
+    } else {
+      messages.push({ role: 'user', content: promptText });
+    }
+  }
+
+  if (!messages.some(m => m.role !== 'system')) return null;
+
+  const payload = { model, messages };
+  if (typeof body.temperature === 'number' && Number.isFinite(body.temperature)) {
+    payload.temperature = Math.max(0, Math.min(2, body.temperature));
+  }
+  if (typeof body.maxOutputTokens === 'number' && Number.isInteger(body.maxOutputTokens) && body.maxOutputTokens > 0) {
+    payload.max_tokens = Math.min(8192, body.maxOutputTokens);
+  }
+  return payload;
+}
+
+function extractOpenAIText(data) {
+  const choice = data?.choices?.[0];
+  const content = choice?.message?.content;
+  let text = '';
+  if (typeof content === 'string') text = content.trim();
+  else if (Array.isArray(content)) {
+    text = content.filter(p => typeof p?.text === 'string').map(p => p.text).join('').trim();
+  }
+  return { text, finishReason: choice?.finish_reason || '' };
+}
+
+function mapOpenAIError(status, errObj = {}, model = '') {
+  const errCode = String(errObj?.code || errObj?.type || '');
+  const msg = String(errObj?.message || '');
+  if (errCode === 'insufficient_quota' || /insufficient_quota|exceeded your current quota|billing|credit balance/i.test(msg)) {
+    return {
+      status: 429,
+      code: 'insufficient_quota',
+      error: '챗GPT 선불 충전금이 부족하거나 모두 소진되었어요. OpenAI 결제 페이지에서 잔액을 확인·충전해 주세요.'
+    };
+  }
+  if (status === 429 || errCode === 'rate_limit_exceeded' || /rate limit/i.test(msg)) {
+    return {
+      status: 429,
+      code: 'rate_limited',
+      error: '챗GPT 요청 한도가 잠시 찼어요. 잠시 뒤에 다시 시도해 주세요.'
+    };
+  }
+  if (status === 401 || status === 403 || /invalid_api_key|incorrect api key/i.test(errCode + ' ' + msg)) {
+    return {
+      status: 502,
+      code: 'invalid_key',
+      error: '챗GPT API 키가 올바르지 않거나 권한이 없어요. Vercel 환경변수(OPENAI_API_KEY)를 확인해 주세요.'
+    };
+  }
+  if (status === 404 || errCode === 'model_not_found' || /does not exist|model.*not found/i.test(msg)) {
+    return {
+      status: 502,
+      code: 'model_not_found',
+      error: `챗GPT 모델(${model})을 찾을 수 없어요. Vercel 환경변수 OPENAI_MODEL 설정을 확인해 주세요.`
+    };
+  }
+  if (status === 400) {
+    return {
+      status: 400,
+      code: 'bad_request',
+      error: '요청 내용을 챗GPT가 처리하지 못했어요. 글 내용을 다시 확인해 주세요.'
+    };
+  }
+  return {
+    status: 502,
+    code: 'upstream_error',
+    error: '챗GPT 서버에서 일시적인 오류가 발생했어요. 잠시 뒤에 다시 시도해 주세요.'
+  };
+}
+
+module.exports = async (req, res) => {
+  const method = (req.method || 'GET').toUpperCase();
+
+  if (method !== 'GET' && method !== 'POST') {
+    res.setHeader('Allow', 'GET, POST');
+    return sendJson(res, 405, { ok: false, error: '허용되지 않은 요청 방식이에요.' });
+  }
+
+  // 모든 AI 상태 조회·호출은 반드시 기존 1인 비밀번호 세션 쿠키 인증을 통과해야 함
+  if (!isPasswordConfigured()) {
+    return sendJson(res, 401, { ok: false, code: 'unauthorized', error: '로그인이 필요해요.' });
+  }
+  const session = verifyRequestSession(req);
+  if (!session.valid) {
+    return sendJson(res, 401, { ok: false, code: 'unauthorized', error: '로그인이 필요해요. 비밀번호를 입력해 로그인해 주세요.' });
+  }
+  if (session.shouldRefresh) setSessionCookie(req, res);
+
+  const cfg = getProviderConfigs();
+
+  if (method === 'GET') {
+    return sendJson(res, 200, {
+      ok: true,
+      providers: {
+        gemini: { configured: cfg.gemini.configured, model: cfg.gemini.model },
+        openai: { configured: cfg.openai.configured, model: cfg.openai.model },
+        gpt: { configured: cfg.openai.configured, model: cfg.openai.model },
+        claude: { configured: false }
+      }
+    });
+  }
+
+  if (!checkSameOrigin(req)) {
+    return sendJson(res, 403, { ok: false, code: 'forbidden_origin', error: '허용되지 않은 출처의 요청이에요.' });
+  }
+
+  let body;
+  try {
+    body = await readJsonBody(req, MAX_BODY_BYTES);
+  } catch (e) {
+    if (e?.statusCode === 413) {
+      return sendJson(res, 413, { ok: false, code: 'payload_too_large', error: '보낸 사진이나 글의 크기가 너무 커요. 사진 크기를 줄여서 다시 시도해 주세요.' });
+    }
+    return sendJson(res, 400, { ok: false, code: 'invalid_json', error: '요청 형식이 올바르지 않아요.' });
+  }
+
+  const rawProvider = String(body?.provider || 'gemini').toLowerCase();
+  const provider = rawProvider === 'gpt' || rawProvider === 'chatgpt' ? 'openai' : rawProvider;
+
+  if (provider !== 'gemini' && provider !== 'openai') {
+    const label = provider === 'claude' ? '클로드' : rawProvider;
+    return sendJson(res, 400, {
+      ok: false,
+      code: 'provider_not_connected',
+      error: `${label}는 아직 연결 전이에요. 연결된 비서(제미나이·챗GPT)를 선택해 주세요.`
+    });
+  }
+
+  if (provider === 'gemini') {
+    if (!cfg.gemini.configured) {
+      return sendJson(res, 503, {
+        ok: false,
+        code: 'missing_api_key',
+        error: '제미나이 API 키가 아직 설정되지 않았어요. Vercel 환경변수에 GEMINI_API_KEY를 등록해 주세요.'
+      });
+    }
+    const payload = buildGeminiPayload(body);
+    if (!payload) {
+      return sendJson(res, 400, { ok: false, code: 'empty_prompt', error: '질문 내용이나 사진을 함께 보내 주세요.' });
+    }
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cfg.gemini.model)}:generateContent`;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), UPSTREAM_TIMEOUT_MS);
+    try {
+      const upstream = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cfg.gemini.apiKey },
+        body: JSON.stringify(payload),
+        signal: ctrl.signal
+      });
+      const rawText = await upstream.text();
+      let data = null;
+      try { data = JSON.parse(rawText); } catch { /* non-JSON */ }
+      if (!upstream.ok) {
+        const detail = data?.error?.message || data?.error?.status || rawText.slice(0, 200);
+        const mapped = mapGeminiError(upstream.status, detail, cfg.gemini.model);
+        return sendJson(res, mapped.status, { ok: false, code: mapped.code, error: mapped.error });
+      }
+      const { text, finishReason } = extractGeminiText(data);
+      if (!text) {
+        const blocked = finishReason === 'SAFETY' || finishReason === 'PROHIBITED_CONTENT';
+        return sendJson(res, 422, {
+          ok: false,
+          code: blocked ? 'safety_blocked' : 'empty_response',
+          error: blocked
+            ? '안전 정책으로 답변이 제한되었어요. 표현을 조금 바꿔서 다시 물어봐 주세요.'
+            : '제미나이가 답변을 만들지 못했어요. 다시 시도해 주세요.'
+        });
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        provider: 'gemini',
+        model: cfg.gemini.model,
+        text,
+        truncated: finishReason === 'MAX_TOKENS'
+      });
+    } catch (e) {
+      if (ctrl.signal.aborted || e?.name === 'AbortError') {
+        return sendJson(res, 504, { ok: false, code: 'timeout', error: '제미나이 응답 시간이 초과되었어요. 내용을 조금 줄여서 다시 시도해 주세요.' });
+      }
+      return sendJson(res, 502, { ok: false, code: 'network_error', error: '제미나이 서버에 연결하지 못했어요. 잠시 뒤에 다시 시도해 주세요.' });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // OpenAI (챗GPT)
+  if (!cfg.openai.configured) {
+    return sendJson(res, 503, {
+      ok: false,
+      code: 'missing_api_key',
+      error: '챗GPT API 키가 아직 설정되지 않았어요. Vercel 환경변수에 OPENAI_API_KEY를 등록해 주세요.'
+    });
+  }
+  const payload = buildOpenAIPayload(body, cfg.openai.model);
+  if (!payload) {
+    return sendJson(res, 400, { ok: false, code: 'empty_prompt', error: '질문 내용을 함께 보내 주세요.' });
+  }
+
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), UPSTREAM_TIMEOUT_MS);
+  try {
+    const upstream = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${cfg.openai.apiKey}`
+      },
+      body: JSON.stringify(payload),
+      signal: ctrl.signal
+    });
+    const rawText = await upstream.text();
+    let data = null;
+    try { data = JSON.parse(rawText); } catch { /* non-JSON */ }
+    if (!upstream.ok) {
+      const mapped = mapOpenAIError(upstream.status, data?.error || { message: rawText.slice(0, 200) }, cfg.openai.model);
+      return sendJson(res, mapped.status, { ok: false, code: mapped.code, error: mapped.error });
+    }
+    const { text, finishReason } = extractOpenAIText(data);
+    if (!text) {
+      return sendJson(res, 422, {
+        ok: false,
+        code: 'empty_response',
+        error: '챗GPT가 답변을 만들지 못했어요. 표현을 조금 바꿔서 다시 시도해 주세요.'
+      });
+    }
+    return sendJson(res, 200, {
+      ok: true,
+      provider: 'openai',
+      model: cfg.openai.model,
+      text,
+      truncated: finishReason === 'length'
+    });
+  } catch (e) {
+    if (ctrl.signal.aborted || e?.name === 'AbortError') {
+      return sendJson(res, 504, { ok: false, code: 'timeout', error: '챗GPT 응답 시간이 초과되었어요. 내용을 조금 줄여서 다시 시도해 주세요.' });
+    }
+    return sendJson(res, 502, { ok: false, code: 'network_error', error: '챗GPT 서버에 연결하지 못했어요. 잠시 뒤에 다시 시도해 주세요.' });
+  } finally {
+    clearTimeout(timer);
+  }
+};

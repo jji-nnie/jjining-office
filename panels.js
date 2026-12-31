@@ -51,7 +51,8 @@
   const sync = (box, rows, make) => { const old = new Map([...box.children].map(e => [e.key, e])); rows.forEach((r, i) => { let e = old.get(r.id); if (!e) { e = make(r); e.key = r.id; } else old.delete(r.id); e.fill(r); if (box.children[i] != e) box.insertBefore(e, box.children[i] ?? null); }); for (const e of old.values()) e.remove(); };
   const waitText = name => store.can(name) ? '' : store.S.status == 'auth' ? '비밀번호를 입력해 로그인해 주세요.' : store.S.status == 'off' ? '저장 공간을 열 수 없어요. 새로고침하거나 로그인 상태를 확인해 주세요.' : store.S.status == 'slow' ? '아직 불러오지 못했어요. 인터넷 연결을 확인해 주세요.' : '불러오는 중이에요…';
   const isExternal = () => !window.claude?.use || store.S.mode != 'claude';
-  const aiNotice = () => isExternal() && M.S.claude != 'on' ? '외부 환경에서는 AI 서버 연동 후 사용할 수 있어요. 기존 기록 열람과 본체 기능(할 일·일정·복무·초과근무·메모·자기개발·백업)은 모두 정상 동작합니다.' : '';
+  const hasAnyAi = () => ['claude', 'gemini', 'gpt'].some(w => M.S[w] == 'on' || M.S[w] == 'maybe');
+  const aiNotice = () => isExternal() && !hasAnyAi() ? '아직 연결된 AI 비서가 없어요. Vercel 환경변수(GEMINI_API_KEY 또는 OPENAI_API_KEY)를 설정하면 제미나이·챗GPT를 바로 사용할 수 있어요. 기존 기록 열람과 본체 기능(할 일·일정·복무·초과근무·메모·자기개발·백업)은 모두 정상 동작합니다.' : '';
   const moreBtn = col => {
     if (!store.hasMore?.(col)) return [];
     const busy = !!store.loadingMore?.(col);
@@ -510,11 +511,22 @@
     return box;
   }
   function deskList(box) {
-    const ext = el('div', { className: 'banner', hidden: true }), t = area('job-new', '맡길 일', 'order'), who = el('div'), kind = el('div'), go = btn('맡기기', () => { const text = t.value.trim(); if (!text) return t.focus(); guard(text, t, (x, ok) => { if (J.give(x, S.who, S.form, ok)) { t.value = S.order = ''; } }); }, 'btn hot wide'), info = el('p', { className: 'empty', role: 'status' }), list = el('div');
-    const general = small(GENERAL); box.append(ext, el('h3', { textContent: '무엇을 맡길까요?' }), kind, general, t, who, go, info, list, templateBox(f => { S.form = f; live.draw(); }), mineBox());
+    const ext = el('div', { className: 'banner', hidden: true }), t = area('job-new', '맡길 일', 'order'), who = el('div'), whoNote = small(), kind = el('div'), go = btn('맡기기', () => { const text = t.value.trim(); if (!text) return t.focus(); guard(text, t, (x, ok) => { if (J.give(x, S.who, S.form, ok)) { t.value = S.order = ''; } }); }, 'btn hot wide'), info = el('p', { className: 'empty', role: 'status' }), list = el('div');
+    whoNote.role = 'status';
+    const general = small(GENERAL); box.append(ext, el('h3', { textContent: '무엇을 맡길까요?' }), kind, general, t, who, whoNote, go, info, list, templateBox(f => { S.form = f; live.draw(); }), mineBox());
     return why => {
       if (why == 'text') return; const msg = aiNotice(); ext.hidden = !msg; ext.textContent = msg;
-      const can = J.WHO.filter(J.ready); if (!can.includes(S.who)) S.who = can[0]; who.replaceChildren(el('div', { className: 'chips' }, ...can.map(w => { const c = btn(M.NAME[w], () => { S.who = w; live.draw(); }, 'chip'); c.ariaPressed = String(w == S.who); return c; })));
+      const can = J.WHO.filter(J.ready); if (!can.includes(S.who)) S.who = can[0];
+      who.replaceChildren(el('div', { className: 'chips' }, ...J.WHO.map(w => {
+        const ok = can.includes(w);
+        const c = btn(ok ? M.NAME[w] : `${M.NAME[w]} (연결 전)`, () => {
+          if (ok) { S.who = w; whoNote.textContent = ''; live.draw(); }
+          else { whoNote.textContent = `${M.NAME[w]}은(는) 아직 연결 전이에요.${can.length ? ` 지금 바로 쓸 수 있는 비서 : ${can.map(x => M.NAME[x]).join(', ')}` : ''}`; }
+        }, 'chip');
+        c.ariaPressed = String(ok && w == S.who);
+        if (!ok) c.style.opacity = '0.62';
+        return c;
+      })));
       S.form ??= '글'; kind.replaceChildren(chips(J.FORMS, S.form, f => { S.form = f; live.draw(); })); kind.firstChild.classList.add('six'); t.placeholder = { 글: '예 : 팀 점심 모임 안내문을 짧게 써 줘', 표: '예 : 다과비 정산표. 과자 3개 2,000원씩, 음료 10개 1,500원씩', 업무보고: '예 : 신년 팀 행사 추진 계획. 1월 8일, 예산은 18만 원', '기안문·협조전': '예 : 1월 8일 신년 행사에 부서마다 2명씩 참석해 달라고 총무과에 협조 요청', '민원 답변': '예 : 주차장을 밤에도 열어 달라는 민원. 안전 때문에 어렵고, 3월에 다시 살펴볼 예정', 보도자료: '예 : 1월 8일 주민 200명과 청렴 행사를 연다는 소식' }[S.form]; general.hidden = !P.own3(S.form);
       t.disabled = !store.can('jobs'); go.disabled = t.disabled || !S.who; go.textContent = S.who ? M.NAME[S.who] + '에게 맡기기' : '맡기기'; const rows = J.all(); info.textContent = waitText('jobs') || (rows.length ? '' : msg ? '기존에 저장된 맡긴 일이 있으면 여기에서 열어볼 수 있어요.' : '맡기면 비서가 결과를 보고해요. 고칠 점을 적어 다시 시키거나 승인하면 돼요.');
       const line = j => { const s = J.state(j); return el('li', {}, el('button', { type: 'button', className: 'note job', onclick: () => { S.view = j.id; live.draw(); } }, el('img', { src: `./${j.who}.png`, alt: '' }), el('b', { textContent: j.text }), el('small', {}, `${M.NAME[j.who]}, ${j.form && j.form != '글' ? j.form + ', ' : ''}`, el('span', { className: 'st ' + s, textContent: WORD[s] }), J.reports(j) > 1 ? `, 보고 ${J.reports(j)}번` : ''))); };
@@ -548,27 +560,37 @@
       const j = store.get('jobs', id), now = J.run.get(id); if (!j) return; if (why == 'text') { if (now && ul.lastChild) ul.lastChild.querySelector('p').textContent = now.text || '일하는 중이에요…'; return; }
       const s = J.state({ id, ...j }); let n = 0; title.textContent = M.NAME[j.who] + '에게 맡긴 일'; fbar.draw();
       ul.replaceChildren(row('me', j.text, at(j.at)), ...j.log.map(l => l.by == 'me' ? row('me', l.text, `고칠 점, ${at(l.at)}`) : row(l.by, null, `${++n}번째 보고, ${at(l.at)}`, ...(j.ok ? [] : [draftTag(l.at)]), ...report(l, j.form))), ...(now ? [row(j.who, now.text || '일하는 중이에요…', '', btn('멈추기', () => now.stop()))] : []));
-      info.textContent = J.errors.get(id) ?? (now ? '끝날 때까지 이 화면을 열어 두세요. 다른 방에 다녀와도 괜찮아요.' : s == 'stuck' ? '오피스가 닫혀서 일이 멈췄어요. 이어서 시켜 주세요.' : ''); stamp.hidden = undo.hidden = s != 'ok'; yes.hidden = form.hidden = s != 'report'; copy.hidden = !['report', 'ok'].includes(s); proof.hidden = copy.hidden; if (!proof.hidden) proof.fill(J.last(j).text, j.form, s == 'report'); take.hidden = copy.hidden || !P.canSave(); if (!take.hidden) files[0].hidden = !P.hasTable(J.last(j).text); more.hidden = s != 'stuck'; for (const b of [yes, undo, gone, back]) b.disabled = !store.can('jobs'); back.disabled ||= !J.ready(j.who); more.disabled ||= !J.ready(j.who); if (j.log.length != seen) { told.textContent = ''; copy.textContent = '결과 복사하기'; if (j.log.length > 1) setTimeout(() => ul.lastChild?.scrollIntoView({ block: 'start' })); seen = j.log.length; }
+      info.textContent = J.errors.get(id) ?? (now ? '끝날 때까지 이 화면을 열어 두세요. 다른 방에 다녀와도 괜찮아요.' : !J.ready(j.who) ? `${M.NAME[j.who]}은(는) 아직 연결 전이에요. 기존 보고는 그대로 열람하고 파일로 받을 수 있어요.` : s == 'stuck' ? '오피스가 닫혀서 일이 멈췄어요. 이어서 시켜 주세요.' : ''); stamp.hidden = undo.hidden = s != 'ok'; yes.hidden = form.hidden = s != 'report'; copy.hidden = !['report', 'ok'].includes(s); proof.hidden = copy.hidden; if (!proof.hidden) proof.fill(J.last(j).text, j.form, s == 'report'); take.hidden = copy.hidden || !P.canSave(); if (!take.hidden) files[0].hidden = !P.hasTable(J.last(j).text); more.hidden = s != 'stuck'; for (const b of [yes, undo, gone, back]) b.disabled = !store.can('jobs'); back.disabled ||= !J.ready(j.who); more.disabled ||= !J.ready(j.who); if (j.log.length != seen) { told.textContent = ''; copy.textContent = '결과 복사하기'; if (j.log.length > 1) setTimeout(() => ul.lastChild?.scrollIntoView({ block: 'start' })); seen = j.log.length; }
     };
   }
   // ---- 함께 만들기 : split one piece of work between the AIs, get one report back
-  const G = window.team, STEP = { law: '법령 도구가 되는지 먼저 확인하는 중이에요.', parts: '각자 맡은 부분을 쓰는 중이에요.', draft: '클로드가 하나로 합치는 중이에요.', review: '초안을 검토하는 중이에요.', final: '클로드가 검토 의견을 반영하는 중이에요.', fix: '클로드가 고치는 중이에요.' }, TWORD = { work: '만드는 중', report: '다 됐어요', stuck: '멈춰 있어요', ok: '승인했어요' };
+  const G = window.team, stepText = (step, who = G.lead?.() || 'claude') => { const n = M.NAME[who] || 'AI'; return { law: '법령 도구가 되는지 먼저 확인하는 중이에요.', parts: '각자 맡은 부분을 쓰는 중이에요.', draft: `${n}가 하나로 합치는 중이에요.`, review: '초안을 검토하는 중이에요.', final: `${n}가 검토 의견을 반영하는 중이에요.`, fix: `${n}가 고치는 중이에요.` }[step] ?? ''; }, TWORD = { work: '만드는 중', report: '다 됐어요', stuck: '멈춰 있어요', ok: '승인했어요' };
   function crew(box) {
     let was = null, draw; return why => { if (S.view && store.can('team') && !store.get('team', S.view)) S.view = ''; if (was !== S.view) { was = S.view; box.replaceChildren(); $('body').scrollTop = 0; draw = S.view ? oneTeam(box, S.view) : teamList(box); } draw(why); };
   }
   function teamList(box) {
     const ext = el('div', { className: 'banner', hidden: true }), t = area('team-new', '함께 만들 일', 'plan'), go = btn('함께 만들기', () => { const text = t.value.trim(); if (!text) return t.focus(); const part = G.roles().list.find(r => window.shield.stop ? window.shield.stop(r.part) : window.shield.scan(r.part).length); if (part) return say('맡은 부분의 이름에 보내면 안 되는 말이 있어요 : ' + part.part); guard(text, t, (x, ok) => { const id = G.give(x, ok, S.teamForm); if (id) { t.value = S.plan = ''; S.view = id; live.draw(); } }); }, 'btn hot wide'), info = el('p', { className: 'empty', role: 'status' }), list = el('div'), who = el('div'), fold = el('details', { className: 'roles', open: !!S.roles }, el('summary', { textContent: '누가 무엇을 맡을까요?' }), who); fold.ontoggle = () => S.roles = fold.open; t.placeholder = '예 : 3월에 주민 200명쯤 오는 야외 청렴 행사를 하려고 해. 예산은 300만 원';
     const kind = el('div'), general = small(GENERAL); S.teamForm ??= '업무보고'; const pick = () => { kind.replaceChildren(chips(J.DOCS ?? ['업무보고'], S.teamForm, f => { S.teamForm = f; pick(); })); kind.firstChild.classList.add('four'); general.hidden = !P.own3(S.teamForm); }; pick();
-    box.append(ext, el('h3', { textContent: '무엇을 함께 만들까요?' }), kind, general, t, fold, go, small('비서들이 서로의 답을 보지 않고 맡은 부분만 쓴 다음, 클로드가 고른 모양의 문서 하나로 합쳐요. 내부 자료나 개인 정보는 넣지 마세요.'), info, list, templateBox(f => { S.teamForm = f; pick(); }), mineBox()); let drawn = '', filling = false;
+    box.append(ext, el('h3', { textContent: '무엇을 함께 만들까요?' }), kind, general, t, fold, go, small('비서들이 서로의 답을 보지 않고 맡은 부분만 쓴 다음, 고른 모양의 문서 하나로 합쳐요. 연결 전인 비서 역할은 연결된 비서가 자동으로 이어받아 진행해요. 내부 자료나 개인 정보는 넣지 마세요.'), info, list, templateBox(f => { S.teamForm = f; pick(); }), mineBox()); let drawn = '', filling = false;
     const people = () => {
-      const r = G.roles(), save = () => G.setRoles(r), lines = r.list.map((x, i) => { const n = el('input', { type: 'text', value: x.part, ariaLabel: `${i + 1}번째 맡을 부분`, placeholder: '맡을 부분', maxLength: 60 }); n.onchange = () => { x.part = n.value.trim(); save(); }; return el('div', { className: 'role' }, n, Object.assign(choose(G.WHO.map(w => [w, M.NAME[w]]), G.kind(x.part) == 'law' ? 'claude' : x.who, `${x.part || i + 1 + '번째 부분'} 맡을 비서`, v => { x.who = v; save(); }), { disabled: G.kind(x.part) == 'law' }), cross(`${x.part} 빼기`, () => { r.list.splice(i, 1); save(); })); });
+      const r = G.roles(), save = () => G.setRoles(r), leadWho = G.lead?.() || 'claude';
+      const lines = r.list.map((x, i) => {
+        const n = el('input', { type: 'text', value: x.part, ariaLabel: `${i + 1}번째 맡을 부분`, placeholder: '맡을 부분', maxLength: 60 });
+        n.onchange = () => { x.part = n.value.trim(); save(); };
+        const lockLaw = G.kind(x.part) == 'law' && J.ready('claude');
+        return el('div', { className: 'role' }, n, Object.assign(choose(G.WHO.map(w => [w, J.ready(w) ? M.NAME[w] : `${M.NAME[w]} (연결 전)`]), lockLaw ? 'claude' : x.who, `${x.part || i + 1 + '번째 부분'} 맡을 비서`, v => { x.who = v; save(); }), { disabled: lockLaw }), cross(`${x.part} 빼기`, () => { r.list.splice(i, 1); save(); }));
+      });
       const p = el('input', { type: 'checkbox', checked: r.pickle }); p.onchange = () => { r.pickle = p.checked; save(); };
-      who.replaceChildren(...lines, el('div', { className: 'row wrap' }, Object.assign(btn('+ 부분 추가', () => { r.list.push({ part: '새 부분', who: 'claude' }); save(); }), { disabled: r.list.length > 7 }), btn('처음 역할로', () => { G.setRoles({ list: G.ROLES.map(x => ({ ...x })), pickle: true }); })), el('label', { className: 'pk' }, p, el('span', { textContent: '피클에게 날짜 챙기기 맡기기 (노션으로)' })), small('합치기는 클로드, 검토는 챗GPT가 해요. 이름에 "법"이나 "규정"이 있으면 꼭 클로드가 맡고, 시작하기 전에 법령 도구부터 확인해요. "사례"가 있고 클로드가 맡으면 웹을 찾아보고 써요.'));
+      const rev = ['gpt', 'gemini', 'claude'].find(w => w != leadWho && J.ready(w));
+      const roleGuide = J.ready('claude')
+        ? '합치기는 클로드, 검토는 챗GPT가 해요. 이름에 "법"이나 "규정"이 있으면 꼭 클로드가 맡고, 시작하기 전에 법령 도구부터 확인해요. "사례"가 있고 클로드가 맡으면 웹을 찾아보고 써요.'
+        : `지금은 ${M.NAME[leadWho]}가 하나로 합치고${rev ? `, ${M.NAME[rev]}가 빠진 점을 검토해요` : ''}. 연결 전인 비서가 맡은 부분은 ${M.NAME[leadWho]}가 이어받아 작성해요.`;
+      who.replaceChildren(...lines, el('div', { className: 'row wrap' }, Object.assign(btn('+ 부분 추가', () => { r.list.push({ part: '새 부분', who: leadWho }); save(); }), { disabled: r.list.length > 7 }), btn('처음 역할로', () => { G.setRoles({ list: G.ROLES.map(x => ({ ...x })), pickle: true }); })), el('label', { className: 'pk' }, p, el('span', { textContent: '피클에게 날짜 챙기기 맡기기 (노션으로)' })), small(roleGuide));
     };
     return why => {
       if (why == 'text') return; if (filling) return; const msg = aiNotice(); ext.hidden = !msg; ext.textContent = msg;
-      let r; while ((r = JSON.stringify([G.roles(), store.can('home')])) != drawn) { drawn = r; filling = true; people(); filling = false; for (const e of who.querySelectorAll('input,select,button')) if (!store.can('home')) e.disabled = true; }
-      t.disabled = !store.can('team'); go.disabled = !G.can() || !store.can('home'); const rows = G.all(); info.textContent = waitText('team') || (msg ? '' : M.S.claude == 'no' ? '클로드가 있어야 만들 수 있어요. claude.ai 안에서 열어 주세요.' : ''); const line = j => { const s = G.state(j); return el('li', {}, el('button', { type: 'button', className: 'note', onclick: () => { S.view = j.id; live.draw(); } }, el('b', { textContent: j.text.slice(0, 80) }), el('small', {}, at(j.at) + ', ', el('span', { className: 'st ' + s, textContent: TWORD[s] })))); };
+      let r; while ((r = JSON.stringify([G.roles(), store.can('home'), M.S.claude, M.S.gemini, M.S.gpt])) != drawn) { drawn = r; filling = true; people(); filling = false; for (const e of who.querySelectorAll('input,select,button')) if (!store.can('home')) e.disabled = true; }
+      t.disabled = !store.can('team'); go.disabled = !G.can() || !store.can('home'); const rows = G.all(); info.textContent = waitText('team') || (msg ? '' : !G.can() ? '연결된 AI 비서가 아직 없어요. 제미나이나 챗GPT가 연결되면 바로 함께 만들 수 있어요.' : ''); const line = j => { const s = G.state(j); return el('li', {}, el('button', { type: 'button', className: 'note', onclick: () => { S.view = j.id; live.draw(); } }, el('b', { textContent: j.text.slice(0, 80) }), el('small', {}, at(j.at) + ', ', el('span', { className: 'st ' + s, textContent: TWORD[s] })))); };
       list.replaceChildren(...(rows.length ? [el('h3', { textContent: `만든 것 ${rows.length}개` }), el('ul', {}, ...rows.map(line))] : []), ...moreBtn('team'));
     };
   }
@@ -579,18 +601,20 @@
     if (S.fixing != id) { S.fixing = id; S.fix = ''; } const fix = area('team-fix', '고칠 점을 적어 주세요', 'fix'), back = btn('고쳐 달라고 하기', () => { const text = fix.value.trim(); if (!text) return fix.focus(); guard(text, fix, (x, ok) => { if (G.again(id, x, ok)) fix.value = S.fix = ''; }); }), form = el('div', { className: 'fix' }, fix, back), proof = proofBox(intoFix(fix, 'fix')), gone = btn('지우기', () => { const j = store.get('team', id); G.run.get(id)?.stop(); S.view = ''; remove('team', { id, ...j }, j.text); live.draw(); }), raw = el('div');
     box.append(btn('‹ 목록으로', () => { S.view = ''; live.draw(); }), mine, steps, info, el('div', { className: 'row wrap' }, halt, go), out, stamp, el('div', { className: 'row wrap' }, yes, undo, write), proof, take, ...(P.own3(G.formOf(store.get('team', id))) ? [small(GENERAL)] : []), dates, hand, use, form, raw, el('div', { className: 'row wrap' }, gone)); let shown = '', older = '';
     return why => {
-      const j = store.get('team', id), now = G.run.get(id); if (!j) return; if (why == 'text') { const n = Object.values(now?.text ?? {}).reduce((a, t) => a + t.length, 0); if (now && n) info.textContent = `${STEP[now.step]} 지금까지 ${n.toLocaleString()}자`; return; }
+      const j = store.get('team', id), now = G.run.get(id); if (!j) return; const leadWho = now?.lead || j.lead || G.lead?.() || 'claude';
+      if (why == 'text') { const n = Object.values(now?.text ?? {}).reduce((a, t) => a + t.length, 0); if (now && n) info.textContent = `${stepText(now.step, leadWho)} 지금까지 ${n.toLocaleString()}자`; return; }
       const s = G.state({ id, ...j }), l = G.last(j), lost = G.lost(j), mark = (text, st) => el('li', { className: st }, el('b', { textContent: { done: '✓', now: '✱', no: '○' }[st] }), el('span', { textContent: text })), ended = !!l;
       mine.replaceChildren(row('me', j.text, at(j.at)));
       const order = ['law', 'parts', 'draft', 'review', 'final'], here = now ? order.indexOf(now.step) : -1, after = (k, had) => now && now.step == k ? 'now' : had && !(now && here >= 0 && here < order.indexOf(k)) ? 'done' : 'no'; steps.hidden = s == 'ok' || s == 'report' && !lost.length;
-      steps.replaceChildren(...(j.roles.some(r => G.kind(r.part) == 'law') ? [mark('법령 도구 확인', now?.step == 'law' ? 'now' : j.lawAt ? 'done' : 'no')] : []), ...j.roles.map((r, i) => mark(`${r.part} : ${M.NAME[r.who]}`, j.got[i] ? 'done' : now?.on.has(i) ? 'now' : 'no')), mark('하나로 합치기 : 클로드', after('draft', j.draft)), mark('빠진 점 검토 : ' + M.NAME[j.review?.who ?? now?.who ?? 'gpt'], after('review', j.review)), mark('마무리 : 클로드', now?.step == 'fix' ? 'now' : after('final', ended)));
-      info.textContent = now ? (now.stopped ? '멈추는 중이에요.' : STEP[now.step] + ' 끝날 때까지 이 화면을 열어 두세요.') : G.errors.get(id) ?? (s == 'stuck' && j.lawNo ? j.lawNo + ' 그래서 비서들은 아직 시작하지 않았어요.' : s == 'stuck' ? '오피스가 닫혀서 멈췄어요. 이어서 하면 남은 부분부터 해요.' : lost.length ? '빠진 부분이 있어요. 이어서 하면 채워서 다시 합쳐요.' : M.S.note && !j.noted ? M.S.note : '');
+      const revWho = j.review?.who ?? now?.who ?? (['gpt', 'gemini', 'claude'].find(w => w != leadWho && J.ready(w)) || (leadWho == 'gpt' ? 'gemini' : 'gpt'));
+      steps.replaceChildren(...(leadWho == 'claude' && j.roles.some(r => G.kind(r.part) == 'law') ? [mark('법령 도구 확인', now?.step == 'law' ? 'now' : j.lawAt ? 'done' : 'no')] : []), ...j.roles.map((r, i) => mark(`${r.part} : ${M.NAME[r.who]}`, j.got[i] ? 'done' : now?.on.has(i) ? 'now' : 'no')), mark('하나로 합치기 : ' + M.NAME[leadWho], after('draft', j.draft)), mark('빠진 점 검토 : ' + M.NAME[revWho], after('review', j.review)), mark('마무리 : ' + M.NAME[leadWho], now?.step == 'fix' ? 'now' : after('final', ended)));
+      info.textContent = now ? (now.stopped ? '멈추는 중이에요.' : stepText(now.step, leadWho) + ' 끝날 때까지 이 화면을 열어 두세요.') : G.errors.get(id) ?? (s == 'stuck' && j.lawNo ? j.lawNo + ' 그래서 비서들은 아직 시작하지 않았어요.' : s == 'stuck' ? '오피스가 닫혀서 멈췄어요. 이어서 하면 남은 부분부터 해요.' : lost.length ? '빠진 부분이 있어요. 이어서 하면 채워서 다시 합쳐요.' : M.S.note && !j.noted ? M.S.note : '');
       halt.hidden = !now; halt.disabled = !!now?.stopped; go.hidden = !!now || !(s == 'stuck' || lost.length && s == 'report'); go.disabled = !G.can(); const free = ended && !now;
       fbar.draw();
       const key = JSON.stringify([l?.at, !!j.ok, j.got && Object.keys(j.got), P.getFont()]); if (key != shown) {
         shown = key; told.textContent = '';
         const lawLinks = ended && G.lawLinks ? G.lawLinks(j) : [];
-        out.replaceChildren(...(ended ? [el('h3', { textContent: G.count(j) > 1 ? `결과물 (${G.count(j)}번째)` : '결과물' }), ...(j.ok ? [] : [draftTag(l.at)]), ...report({ text: G.full(j), fixed: l.fixed }, G.formOf(j)), ...(lawLinks.length ? [small('법령 원문 바로가기 : ', ...lawLinks.flatMap((x, k) => [k ? ', ' : '', link(x.url, x.label)]))] : []), ...(j.roles.some((r, i) => G.kind(r.part) == 'law' && j.got[i] && !j.got[i].laws?.length) ? [small('이번에는 법령 도구로 읽은 원문이 없어요. 법 부분은 그대로 쓰지 마세요.')] : []), small('법과 예산은 틀릴 수 있어요. 쓰기 전에 꼭 확인해 주세요.')] : []));
+        out.replaceChildren(...(ended ? [el('h3', { textContent: G.count(j) > 1 ? `결과물 (${G.count(j)}번째)` : '결과물' }), ...(j.ok ? [] : [draftTag(l.at)]), ...report({ text: G.full(j), fixed: l.fixed }, G.formOf(j)), ...(lawLinks.length ? [small('법령 원문 바로가기 : ', ...lawLinks.flatMap((x, k) => [k ? ', ' : '', link(x.url, x.label)]))] : []), ...(leadWho == 'claude' && j.roles.some((r, i) => G.kind(r.part) == 'law' && j.got[i] && !j.got[i].laws?.length) ? [small('이번에는 법령 도구로 읽은 원문이 없어요. 법 부분은 그대로 쓰지 마세요.')] : []), small('법과 예산은 틀릴 수 있어요. 쓰기 전에 꼭 확인해 주세요.')] : []));
       }
       stamp.hidden = undo.hidden = s != 'ok'; yes.hidden = s != 'report'; form.hidden = !free || s == 'ok'; proof.hidden = !free; if (free) proof.fill(l.text, G.formOf(j), s == 'report'); take.hidden = !free || !P.canSave(); if (!take.hidden) files[2].hidden = !P.hasTable(l.text); write.hidden = !free || j.noted == G.count(j) || M.S.notion != 'on' || M.isWriting(); for (const b of [yes, undo, gone, back, use]) b.disabled = !store.can('team'); back.disabled ||= !G.can(); use.disabled ||= !G.can();
       dates.replaceChildren(...(j.noted ? [el('li', { className: 'seen' }, small(link(M.urlOf(j), '노션에서 보기')))] : []), ...(j.dates ? [row('pickle', j.dates, '노션에 쓴 진짜 의견')] : j.asked && ended ? [row('pickle', '피클이 노션에서 날짜를 챙기면 여기에 저절로 떠요.', '')] : [])); handCard(hand, ended ? handsOfTeam(j) : []); use.hidden = !j.dates || !free || s == 'ok' || j.log.some(x => x.by == 'me' && x.text.includes(j.dates));
@@ -655,7 +679,7 @@
   function handsOf(m) {
     if (!m || M.S.run || M.S.busy) return []; const r = M.rounds(m), out = []; if (!M.turn(m, 'claude', r)) return out;
     if (M.S.notion == 'on' && M.waiting(m)) out.push({ who: 'pickle', text: call(m), note: '피클이 스스로 답하지 않을 때만 보내면 돼요.', href: M.urlOf(m) });
-    if (M.outside(m)) out.push({ who: 'bird', text: birdCall(m), note: '링크를 가진 사람은 회의 내용을 볼 수 있으니 버드에게만 보내세요.' }); else if (M.S.gemini == 'on' && !M.turn(m, 'bird', r)) out.push({ who: 'bird', m }); return out;
+    if (M.outside(m)) out.push({ who: 'bird', text: birdCall(m), note: '링크를 가진 사람은 회의 내용을 볼 수 있으니 버드에게만 보내세요.' }); else if (M.S.relay == 'on' && !M.turn(m, 'bird', r)) out.push({ who: 'bird', m }); return out;
   }
   const handsOfTeam = j => j?.asked && !j.dates && Date.now() - j.asked < 7 * 864e5 && M.S.notion == 'on' ? [{ who: 'pickle', text: `${where(j)} "피클 의견 ${G.tag(j)}" 제목 아래에 챙길 날짜와 미리 준비할 일을 날짜 순서로 적어줘.`, note: '피클이 스스로 답하지 않을 때만 보내면 돼요.', href: M.urlOf(j) }] : [];
   function handCard(box, list, title = '전달 카드') { // drawn again only when something in it has changed, so a pressed button keeps its word
@@ -741,7 +765,7 @@
     };
   }
   // 챗GPT said there is no money left : remember when, until a new number or a new charge is written
-  const dry = () => { const fresh = [M.S.error, M.S.note, ...J.errors.values(), ...G.errors.values()].filter(t => /충전한 돈/.test(t ?? '') && !heardDry.has(t)); fresh.forEach(t => heardDry.add(t)); if (fresh.length && store.can('home')) window.care.save({ empty: Date.now() }); }, heardDry = new Set(); for (const x of [M, J, G]) x.on(why => { if (why != 'text') dry(); });
+  const dry = () => { const fresh = [M.S.error, M.S.note, ...J.errors.values(), ...G.errors.values()].filter(t => /충전한 돈|선불 충전금이 부족/.test(t ?? '') && !heardDry.has(t)); fresh.forEach(t => heardDry.add(t)); if (fresh.length && store.can('home')) window.care.save({ empty: Date.now() }); }, heardDry = new Set(); for (const x of [M, J, G]) x.on(why => { if (why != 'text') dry(); });
 
   // ---- 올해의 숫자판 : leave that is left, hours of 상시학습, and the courses the law asks for. One document a year (home/year-2026), so a new year starts empty and the old one stays
   // Every number is typed by 찌닝. What is reached becomes a fruit on the goal tree, once : the goal has a fixed id, and it goes again when the number falls back
@@ -974,20 +998,21 @@
       const tools = el('div', { className: 'row wrap' }, end, again); const plan = el('div'), halt = btn('회의 멈추기', () => M.S.run?.stop(), 'btn hot'); const pen = editor(), fixTopic = btn('주제 고치기', () => { const m = M.latest(); if (m) pen.open(m, 't1'); }), del = wipe(M.latest, null, fixTopic); box.append(ext, f, plan, seats, info, halt, title, del, pen, ul, flow, hand, say2, tools, sum, mineBox('words'));
       return why => {
         const msg = aiNotice(); ext.hidden = !msg; ext.textContent = msg;
-        const b = M.S.busy ?? M.S.run, m = M.latest(), on = M.S.claude == 'on' && store.can('meetings');
+        const lead = M.host?.() || '', b = M.S.busy ?? M.S.run, m = M.latest(), on = !!lead && store.can('meetings');
         if (why == 'text' && flow.firstChild) { flow.querySelector('p').textContent = b?.text || '생각하는 중이에요…'; return; }
         const run = M.S.run, n = M.S.plan.n; halt.hidden = !run; halt.disabled = !!run?.stopped; halt.textContent = run?.stopped ? '멈추는 중…' : '회의 멈추기';
-        if (plan.dataset.k != JSON.stringify([M.S.plan, M.S.gemini, M.S.gpt, !!run])) {
-          plan.dataset.k = JSON.stringify([M.S.plan, M.S.gemini, M.S.gpt, !!run]); const turns = chips(M.ROUNDS.map(x => x + '바퀴'), n + '바퀴', x => M.plan({ n: parseInt(x) }));
-          const who = el('div', { className: 'chips' }, ...['gemini', 'gpt'].filter(w => ['on', 'maybe'].includes(M.S[w])).map(w => { const off = M.S.plan.off.includes(w), c = btn(M.NAME[w] + (off ? ' 쉬기' : ' 참여'), () => M.plan({ off: off ? M.S.plan.off.filter(x => x != w) : [...M.S.plan.off, w] }), 'chip'); c.ariaPressed = String(!off); return c; }));
+        if (plan.dataset.k != JSON.stringify([M.S.plan, lead, M.S.claude, M.S.gemini, M.S.gpt, !!run])) {
+          plan.dataset.k = JSON.stringify([M.S.plan, lead, M.S.claude, M.S.gemini, M.S.gpt, !!run]); const turns = chips(M.ROUNDS.map(x => x + '바퀴'), n + '바퀴', x => M.plan({ n: parseInt(x) }));
+          const guests = ['gemini', 'gpt'].filter(w => w != lead && ['on', 'maybe'].includes(M.S[w]));
+          const who = el('div', { className: 'chips' }, ...guests.map(w => { const off = M.S.plan.off.includes(w), c = btn(M.NAME[w] + (off ? ' 쉬기' : ' 참여'), () => M.plan({ off: off ? M.S.plan.off.filter(x => x != w) : [...M.S.plan.off, w] }), 'chip'); c.ariaPressed = String(!off); return c; }));
           for (const c of [...turns.children, ...who.children]) c.disabled = !!run; plan.replaceChildren(small('비서들이 몇 바퀴 주고받을까요?'), turns, ...(who.children.length ? [who] : []));
         }
         go.disabled = !on || !!b; more.disabled = end.disabled = !on || !!b; i.disabled = me.disabled = !store.can('meetings');
-        seats.replaceChildren(...[['claude', '클로드', { wait: '오는 중', on: '참석', no: '연결 안 됨' }[M.S.claude], M.S.claude == 'on'], ['gemini', '제미나이', { wait: '오는 중', on: '참석', no: '연결 예정' }[M.S.gemini], M.S.gemini == 'on'], ['gpt', '챗GPT', { wait: '오는 중', on: '참석', maybe: '초대 중', no: '연결 예정' }[M.S.gpt], M.S.gpt == 'on'], ['pickle', '피클', { wait: '오는 중', on: '노션으로 참석', no: '연결 안 됨' }[M.S.notion], M.S.notion == 'on'], ['bird', '버드', { wait: '오는 중', on: '부르면 참석', no: '자리 비움' }[M.S.gemini], M.S.gemini == 'on']].map(([k, n, s, yes]) => el('li', { className: yes ? 'on' : '' }, el('a', { href: window.facts.HOMES[k], target: '_blank', rel: 'noopener', title: n + ' 열기' }, el('img', { src: `./${k}.png`, alt: '' }), el('b', { textContent: n }), el('span', { textContent: s })))));
-        info.textContent = waitText('meetings') || M.S.error || (run ? `${run.of}바퀴 중 ${run.at}바퀴째 이야기하는 중이에요. 끝날 때까지 이 화면을 열어 두세요.` : '') || M.S.note || (msg ? '' : M.S.claude == 'no' ? '클로드는 claude.ai 안에서 열었을 때만 참석할 수 있어요.' : m ? '' : '주제를 적고 회의 시작을 누르면 비서들이 차례로 이야기하고, 노션 회의록에도 적어 둬요.');
+        seats.replaceChildren(...[['claude', '클로드', { wait: '오는 중', on: '참석', no: '연결 전' }[M.S.claude], M.S.claude == 'on'], ['gemini', '제미나이', { wait: '오는 중', on: '참석', no: '연결 전' }[M.S.gemini], M.S.gemini == 'on'], ['gpt', '챗GPT', { wait: '오는 중', on: '참석', maybe: '초대 중', no: '연결 전' }[M.S.gpt], M.S.gpt == 'on'], ['pickle', '피클', { wait: '오는 중', on: '노션으로 참석', no: '연결 전' }[M.S.notion], M.S.notion == 'on'], ['bird', '버드', { wait: '오는 중', on: '부르면 참석', no: '자리 비움' }[M.S.relay], M.S.relay == 'on']].map(([k, n, s, yes]) => el('li', { className: yes ? 'on' : '' }, el('a', { href: window.facts.HOMES[k], target: '_blank', rel: 'noopener', title: n + ' 열기' }, el('img', { src: `./${k}.png`, alt: '' }), el('b', { textContent: n }), el('span', { textContent: s })))));
+        info.textContent = waitText('meetings') || M.S.error || (run ? `${run.of}바퀴 중 ${run.at}바퀴째 이야기하는 중이에요. 끝날 때까지 이 화면을 열어 두세요.` : '') || M.S.note || (msg ? '' : !lead ? '연결된 AI 비서가 아직 없어요.' : m ? '' : M.S.notion == 'on' ? '주제를 적고 회의 시작을 누르면 비서들이 차례로 이야기하고, 노션 회의록에도 적어 둬요.' : '주제를 적고 회의 시작을 누르면 연결된 비서들이 차례로 이야기해요.');
         for (const e of [title, del, ul, say2, tools]) e.hidden = !m; handCard(hand, handsOf(m)); del.check(m); pen.check(m); fixTopic.disabled = !store.can('meetings'); if (!m) { flow.replaceChildren(); return; }
-        const r = M.rounds(m), spoke = !!M.turn(m, 'claude', r); title.textContent = m.topic; words(m, ul, pen); more.textContent = spoke ? (n > 1 ? n + '바퀴 더' : '한 바퀴 더') : '클로드에게 묻기'; end.hidden = !m.turns.some(t => t.who == 'claude');
-        const x = M.missing(m); again.hidden = !x || !!b || M.isWriting() || M.S.notion != 'on'; flow.replaceChildren(...(M.S.busy?.id == m.id ? [row(b.who, b.text || '생각하는 중이에요…', b.kind == 'sum' ? '회의를 정리하는 중' : '', btn(b.who != 'claude' ? '건너뛰기' : '멈추기', () => b.who == 'claude' && M.S.run ? M.S.run.stop() : b.stop()))] : [])); sum.replaceChildren(...summary(m));
+        const activeLead = lead || 'claude', r = M.rounds(m), spoke = !!M.turn(m, activeLead, r) || ['claude', 'gemini', 'gpt'].some(w => !!M.turn(m, w, r)); title.textContent = m.topic; words(m, ul, pen); more.textContent = spoke ? (n > 1 ? n + '바퀴 더' : '한 바퀴 더') : `${M.NAME[activeLead]}에게 묻기`; end.hidden = !m.turns.some(t => ['claude', 'gemini', 'gpt'].includes(t.who));
+        const x = M.missing(m); again.hidden = !x || !!b || M.isWriting() || M.S.notion != 'on'; flow.replaceChildren(...(M.S.busy?.id == m.id ? [row(b.who, b.text || '생각하는 중이에요…', b.kind == 'sum' ? '회의를 정리하는 중' : '', btn(b.who != activeLead ? '건너뛰기' : '멈추기', () => b.who == activeLead && M.S.run ? M.S.run.stop() : b.stop()))] : [])); sum.replaceChildren(...summary(m));
       };
     }],
     team: ['함께 만들기', ['team', 'home', 'meeting'], crew],
@@ -1496,7 +1521,7 @@
     };
   }
   function header() {
-    const here = [M.S.claude == 'on' && '클로드', M.S.gemini == 'on' && '제미나이', M.S.gpt == 'on' && '챗GPT', M.S.notion == 'on' && '피클', M.S.gemini == 'on' && '버드'].filter(Boolean);
+    const here = [M.S.claude == 'on' && '클로드', M.S.gemini == 'on' && '제미나이', M.S.gpt == 'on' && '챗GPT', M.S.notion == 'on' && '피클', M.S.relay == 'on' && '버드'].filter(Boolean);
     const s = store.S;
     const locked = s.mode == 'api' && s.status == 'auth';
     if (authGate) {

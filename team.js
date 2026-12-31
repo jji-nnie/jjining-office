@@ -207,45 +207,53 @@ ${form == '업무보고' ? '- 위에 적힌 절 순서 대신, 절은 "추진 �
     return { text: out.text, laws, ...(sources.length ? { sources } : {}) };
   }
 
-  // ---- the work, step by step. Every finished step is saved, so it can go on from there
+  const lead = () => J.ready('claude') ? 'claude' : J.ready('gemini') ? 'gemini' : J.ready('gpt') ? 'gpt' : '';
   async function go(id) {
     let j = store.get('team', id); if (!j || run.has(id)) return;
+    const leadWho = lead(); if (!leadWho) { errors.set(id, '연결된 AI 비서가 아직 없어요.'); return tell(); }
     const no = window.shield?.noGo?.([j.text, ...j.roles.map(r => r.part), ...j.log.filter(l => l.by == 'me').map(l => l.text)].join('\n'));
     if (no) { errors.set(id, no); return tell(); }
-    const ctrl = new AbortController(), now = { id, ctrl, text: {}, on: new Set(), step: 'parts', stopped: false, stop() { now.stopped = true; ctrl.abort(); tell(); } }, why = {}; run.set(id, now); errors.delete(id); tell(); let came = false;
-    const fresh = () => { const x = store.get('team', id); if (!x || now.stopped) throw {}; return x; }, claude = (ask, step) => { now.step = step; now.text = {}; tell(); const checked = checkSend(ask(j), 'claude'); if (!checked.ok) throw { told: checked.reason }; return M.solo('claude', checked.text, J.rule('클로드', formOf(j)) + JOIN(formOf(j)), ctrl.signal, t => { now.text.end = t; tell('text'); }); };
+    const ctrl = new AbortController(), now = { id, ctrl, text: {}, on: new Set(), step: 'parts', lead: leadWho, stopped: false, stop() { now.stopped = true; ctrl.abort(); tell(); } }, why = {}; run.set(id, now); errors.delete(id); tell(); let came = false;
+    const fresh = () => { const x = store.get('team', id); if (!x || now.stopped) throw {}; return x; };
+    const synth = (ask, step) => { now.step = step; now.text = {}; tell(); const checked = checkSend(ask(j), leadWho); if (!checked.ok) throw { told: checked.reason }; return M.solo(leadWho, checked.text, J.rule(M.NAME[leadWho], formOf(j)) + JOIN(formOf(j)), ctrl.signal, t => { now.text.end = t; tell('text'); }); };
     try {
-      const need = lost(j), had = j.log.length; if (need.some(i => kind(j.roles[i].part) == 'law')) { // nobody starts before the law connector has really answered
+      const need = lost(j), had = j.log.length;
+      if (leadWho == 'claude' && need.some(i => kind(j.roles[i].part) == 'law')) {
         now.step = 'law'; tell(); const no = await M.checkLaw(ctrl.signal); fresh(); store.edit('team', id, { lawNo: no, lawAt: no ? 0 : Date.now() }); if (no) throw { told: no + ' 그래서 비서들은 아직 시작하지 않았어요.' }; now.step = 'parts'; tell(); j = fresh();
       }
       if (need.length) {
-        await Promise.all(WHO.map(async who => { for (const i of need) if (j.roles[i].who == who && !now.stopped) { // different AIs at the same time, one AI's parts one after another. Nobody is shown another's words
+        await Promise.all(WHO.map(async who => { for (const i of need) if ((J.ready(j.roles[i].who) ? j.roles[i].who : leadWho) == who && !now.stopped) {
           now.on.add(i); tell(); try { const g = await write(who, `<맡긴 일>\n${j.text}\n</맡긴 일>\n\n네가 맡은 "${j.roles[i].part}" 부분을 써.`, j.roles[i].part, now, i); store.edit('team', id, { got: { ...fresh().got, [i]: { ...g, at: Date.now() } } }); } catch (e) { why[i] = e?.told ?? '답을 받지 못했어요.'; } now.on.delete(i); tell(); } }));
         j = fresh(); if (!Object.keys(j.got).length) throw { told: why[need[0]] }; if (lost(j).length < need.length) { store.edit('team', id, { draft: '', review: null }); j = fresh(); }
       }
       const fixing = had && j.log.at(-1).by == 'me' && j.draft; let text;
-      if (fixing) text = await claude(ASK.fix, 'fix');
+      if (fixing) text = await synth(ASK.fix, 'fix');
       else {
-        if (!j.draft) { const [draft] = P.check(await claude(ASK.draft, 'draft')); fresh(); store.edit('team', id, { draft }); j = fresh(); }
-        if (!j.review) { const who = ['gpt', 'gemini'].find(J.ready); if (who) { now.step = 'review'; now.who = who; now.text = {}; tell(); try { const checked = checkSend(ASK.review(j), who); if (!checked.ok) throw { told: checked.reason }; const t = await M.solo(who, checked.text, `너는 "찌닝 오피스"의 AI 비서 ${M.NAME[who]}야. ${formOf(j)} 초안을 검토하는 일을 맡았어.\n${today()}\n${COMMON}`, ctrl.signal, () => {}); fresh(); store.edit('team', id, { review: { who, text: t } }); j = fresh(); } catch (e) { if (now.stopped) throw e; why.review = e?.told ?? '검토를 받지 못했어요.'; } } }
-        text = await claude(ASK.final, 'final');
+        if (!j.draft) { const [draft] = P.check(await synth(ASK.draft, 'draft')); fresh(); store.edit('team', id, { draft }); j = fresh(); }
+        if (!j.review) {
+          const revCandidates = ['gpt', 'gemini', 'claude'].filter(w => w != leadWho && J.ready(w));
+          const revWho = revCandidates[0];
+          if (revWho) { now.step = 'review'; now.who = revWho; now.text = {}; tell(); try { const checked = checkSend(ASK.review(j), revWho); if (!checked.ok) throw { told: checked.reason }; const t = await M.solo(revWho, checked.text, `너는 "찌닝 오피스"의 AI 비서 ${M.NAME[revWho]}야. ${formOf(j)} 초안을 검토하는 일을 맡았어.\n${today()}\n${COMMON}`, ctrl.signal, () => {}); fresh(); store.edit('team', id, { review: { who: revWho, text: t } }); j = fresh(); } catch (e) { if (now.stopped) throw e; why.review = e?.told ?? '검토를 받지 못했어요.'; } }
+        }
+        text = j.review ? await synth(ASK.final, 'final') : j.draft;
       }
-      const [good, wrong] = P.check(text), stamped = window.aiGuard?.stampDraft?.(good) ?? good, f = fresh(); store.edit('team', id, { ok: 0, log: [...f.log, { by: 'claude', text: stamped, at: Date.now(), ...(wrong ? { fixed: true } : {}) }].slice(-KEEP) }); came = true;
+      const [good, wrong] = P.check(text), stamped = window.aiGuard?.stampDraft?.(good) ?? good, f = fresh(); store.edit('team', id, { ok: 0, log: [...f.log, { by: leadWho, text: stamped, at: Date.now(), ...(wrong ? { fixed: true } : {}) }].slice(-KEEP) }); came = true;
     } catch (e) { errors.set(id, now.stopped ? '멈췄어요. 이어서 할 수 있어요.' : e?.told ?? '답을 받지 못했어요. 이어서 하기를 눌러 주세요.'); }
     if (came && Object.keys(why).length) errors.set(id, Object.entries(why).map(([i, t]) => `${i == 'review' ? '검토' : j.roles[i].part} : ${t}`).join('\n'));
     run.delete(id); tell('stop'); if (came) { ears.forEach(f => f('came', { id })); note(id); }
   }
-  const can = () => store.can('team') && J.ready('claude');
+  const can = () => store.can('team') && !!lead();
   function give(text, ok, form = '업무보고') {
     if (ok === false || window.shield?.stop?.(text, ok)) { if (window.shield?.noGo?.(text)) { errors.set('__guard__', window.shield.noGo(text)); tell(); } return false; }
-    const checked = checkSend(text, 'claude'); if (!checked.ok) { errors.set('__guard__', checked.reason); tell(); return false; } errors.delete('__guard__');
-    if (!can()) return false; const r = roles(), list = r.list.filter(x => x.part.trim()).map(x => ({ part: x.part.trim(), who: kind(x.part) != 'law' && J.ready(x.who) ? x.who : 'claude' })); if (!list.length) return false;
-    const id = store.add('team', { text: checked.text, form: form || '업무보고', roles: list, pickle: r.pickle, got: {}, draft: '', review: null, log: [], ok: 0 }); if (id) go(id); return id;
+    const leadWho = lead(); if (!leadWho) { errors.set('__guard__', '연결된 AI 비서가 아직 없어요.'); tell(); return false; }
+    const checked = checkSend(text, leadWho); if (!checked.ok) { errors.set('__guard__', checked.reason); tell(); return false; } errors.delete('__guard__');
+    if (!can()) return false; const r = roles(), list = r.list.filter(x => x.part.trim()).map(x => ({ part: x.part.trim(), who: (kind(x.part) == 'law' && J.ready('claude')) ? 'claude' : J.ready(x.who) ? x.who : leadWho })); if (!list.length) return false;
+    const id = store.add('team', { text: checked.text, form: form || '업무보고', lead: leadWho, roles: list, pickle: r.pickle, got: {}, draft: '', review: null, log: [], ok: 0 }); if (id) go(id); return id;
   }
   function again(id, text, ok) {
     if (ok === false || (text && window.shield?.stop?.(text, ok))) { if (text && window.shield?.noGo?.(text)) { errors.set(id, window.shield.noGo(text)); tell(); } return false; }
-    const j = store.get('team', id); if (!j || run.has(id) || !can()) return false;
-    if (text) { const checked = checkSend(text, 'claude'); if (!checked.ok) { errors.set(id, checked.reason); tell(); return false; } text = checked.text; }
+    const j = store.get('team', id), leadWho = lead(); if (!j || run.has(id) || !can()) return false;
+    if (text) { const checked = checkSend(text, leadWho); if (!checked.ok) { errors.set(id, checked.reason); tell(); return false; } text = checked.text; }
     if (text && !store.edit('team', id, { ok: 0, log: [...j.log, { by: 'me', text, at: Date.now() }].slice(-KEEP) })) return false;
     go(id); return true;
   }
@@ -300,8 +308,8 @@ ${form == '업무보고' ? '- 위에 적힌 절 순서 대신, 절은 "추진 �
   const waiting = () => !store.can('team') ? [] : all().filter(j => j.asked && Date.now() - j.asked < 864e5);
   const hear = find => { if (store.can('team')) for (const j of all().slice(0, 10)) { const t = j.asked && find('피클 의견 ' + tag(j)); if (t && t != j.dates) store.edit('team', j.id, { dates: t }); } };
 
-  const bubble = () => { const w = [...run.values()].at(-1); if (!w) return null; const j = store.get('team', w.id), i = [...w.on][0]; return [w.step == 'review' ? w.who : w.step == 'parts' && i != null && j ? j.roles[i].who : 'claude', w.step == 'review' ? '검토 중…' : w.step == 'law' ? '법령 도구 확인 중…' : w.step == 'parts' ? '맡은 부분 쓰는 중…' : '합치는 중…']; };
+  const bubble = () => { const w = [...run.values()].at(-1); if (!w) return null; const j = store.get('team', w.id), i = [...w.on][0]; return [w.step == 'review' ? w.who : w.step == 'parts' && i != null && j ? j.roles[i].who : (w.lead || 'claude'), w.step == 'review' ? '검토 중…' : w.step == 'law' ? '법령 도구 확인 중…' : w.step == 'parts' ? '맡은 부분 쓰는 중…' : '합치는 중…']; };
   store.on(name => { if (name == 'team') { M.show(); M.follow(); } });
   addEventListener('beforeunload', e => { if (run.size) e.preventDefault(); });
-  return { DEFAULT_REGION, WHO, ROLES, roles, setRoles: r => store.set('home', 'team', r), run, errors, on: f => ears.push(f), all, last, lost, state, kind, formOf, give, again, can, full, lawUrl, lawSearchUrl, lawLinks, count, bubble, note, waiting, hear, tag, approve: (id, yes) => store.edit('team', id, { ok: yes ? Date.now() : 0 }), test: { solo, HOW, md, lawTools, inferCategory, extractCitedLaws } };
+  return { DEFAULT_REGION, WHO, ROLES, roles, setRoles: r => store.set('home', 'team', r), lead, run, errors, on: f => ears.push(f), all, last, lost, state, kind, formOf, give, again, can, full, lawUrl, lawSearchUrl, lawLinks, count, bubble, note, waiting, hear, tag, approve: (id, yes) => store.edit('team', id, { ok: yes ? Date.now() : 0 }), test: { solo, HOW, md, lawTools, inferCategory, extractCitedLaws } };
 })();

@@ -29,12 +29,15 @@ window.sheetPhoto = (() => {
     cv.onpointerdown = e => { if (ctrl) return; e.preventDefault(); from = at(e); hides.push([...from, 0, 0]); cv.setPointerCapture(e.pointerId); };
     cv.onpointermove = e => { if (!from) return; const [x, y] = at(e); hides[hides.length - 1] = [Math.min(x, from[0]), Math.min(y, from[1]), Math.abs(x - from[0]), Math.abs(y - from[1])]; draw(); };
     cv.onpointerup = cv.onpointercancel = () => { if (!from) return; from = null; const [, , w, h] = hides.at(-1); if (w < 4 || h < 4) hides.pop(); draw(); };
-    const less = btn('마지막 가림 지우기', () => { hides.pop(); draw(); }), away = btn('사진 치우기', () => { ctrl?.abort(); pic = null; hides = []; cv.width = cv.height = 1; shown.hidden = true; pick.hidden = false; told.textContent = ''; }), go = btn('클로드에게 읽어 달라고 하기', () => look(), 'btn hot wide'), halt = btn('멈추기', () => ctrl?.abort(), 'btn wide'); halt.hidden = true;
+    const whoLabel = () => M?.S?.claude == 'on' ? '클로드' : M?.S?.gemini == 'on' ? '제미나이' : M?.S?.gpt == 'on' ? '챗GPT' : 'AI 비서';
+    const less = btn('마지막 가림 지우기', () => { hides.pop(); draw(); }), away = btn('사진 치우기', () => { ctrl?.abort(); pic = null; hides = []; cv.width = cv.height = 1; shown.hidden = true; pick.hidden = false; told.textContent = ''; }), go = btn('AI에게 읽어 달라고 하기', () => look(), 'btn hot wide'), halt = btn('멈추기', () => ctrl?.abort(), 'btn wide'); halt.hidden = true;
+    const syncBtn = () => { go.textContent = `${whoLabel()}에게 읽어 달라고 하기`; };
+    M?.on?.(() => syncBtn()); syncBtn();
     shown.append(small('이름과 생일이 가려졌는지 봐 주세요. 더 가리려면 사진 위를 끌어요.'), cv, el('div', { className: 'row wrap' }, less, away), go, halt);
     async function open(f) {
       if (!f?.type?.startsWith('image/')) return; ctrl?.abort(); const url = URL.createObjectURL(f), i = new Image(); i.src = url;
       try { await i.decode(); } catch { told.textContent = '이 사진은 열 수 없어요. 화면을 찍은 PNG나 JPG 사진으로 다시 골라 주세요.'; return; } finally { URL.revokeObjectURL(url); }
-      const k = Math.min(WIDE / i.naturalWidth, WIDE / i.naturalHeight, 3); pic = i; cv.width = Math.round(i.naturalWidth * k); cv.height = Math.round(i.naturalHeight * k); hides = [[Math.round(cv.width * .125), 0, Math.round(cv.width * .14), cv.height]]; told.textContent = ''; shown.hidden = false; pick.hidden = true; draw(); // 부서, 성명, 생년월일 stand there in the 초과근무목록
+      const k = Math.min(WIDE / i.naturalWidth, WIDE / i.naturalHeight, 3); pic = i; cv.width = Math.round(i.naturalWidth * k); cv.height = Math.round(i.naturalHeight * k); hides = [[Math.round(cv.width * .125), 0, Math.round(cv.width * .14), cv.height]]; told.textContent = ''; syncBtn(); shown.hidden = false; pick.hidden = true; draw();
     }
     file.onchange = () => { open(file.files[0]); file.value = ''; };
     async function look() { // 보내기 전 확인, with exactly the picture that will go
@@ -42,18 +45,22 @@ window.sheetPhoto = (() => {
       const canSee = M?.canSee ? await M.canSee() : false;
       if (!canSee) {
         told.textContent = !window.claude?.use
-          ? '외부 환경(Vercel/웹앱)에서는 AI 사진 인식을 지원하지 않아요. 마스킹된 사진을 보면서 아래 입력창에 여러 줄로 적어 일괄 반영하거나, claude.ai 안에서 열어 이용해 주세요.'
-          : '지금 이 화면에서는 클로드에게 사진을 보낼 수 없어요. 오피스를 닫았다가 다시 열어 주세요.';
+          ? '사진을 읽을 AI 비서(제미나이)가 아직 연결 전이에요. Vercel 환경변수에 GEMINI_API_KEY를 등록하거나, 아래 입력창에 여러 줄로 적어 일괄 반영해 주세요.'
+          : '지금 이 화면에서는 AI에게 사진을 보낼 수 없어요. 오피스를 닫았다가 다시 열어 주세요.';
         return;
       }
+      const who = whoLabel();
       const blob = await new Promise(r => cv.toBlob(r, 'image/png')); if (!blob) return; const url = URL.createObjectURL(blob), w = document.getElementById('guard'), sheet = document.getElementById('sheet'), shut = () => { w.hidden = true; URL.revokeObjectURL(url); }; w.ariaLabel = '보내기 전 확인';
-      w.replaceChildren(el('h3', { textContent: '이 사진을 클로드에게 보낼까요?' }), el('p', { className: 'small', textContent: hides.length ? '이름, 생일, 전화번호가 보이면 더 가려 주세요.' : '가린 곳이 없어요. 이름, 생일, 전화번호가 보이면 가려 주세요.' }), el('img', { src: url, alt: '보낼 사진', className: 'sent' }), el('div', { className: 'row' }, btn('더 가리기', () => { shut(); go.focus(); }), btn('이대로 보내기', () => { shut(); read(blob); }, 'btn hot')), small('가린 곳은 지워진 채로 가요.'));
+      w.replaceChildren(el('h3', { textContent: `이 사진을 ${who}에게 보낼까요?` }), el('p', { className: 'small', textContent: hides.length ? '이름, 생일, 전화번호가 보이면 더 가려 주세요.' : '가린 곳이 없어요. 이름, 생일, 전화번호가 보이면 가려 주세요.' }), el('img', { src: url, alt: '보낼 사진', className: 'sent' }), el('div', { className: 'row' }, btn('더 가리기', () => { shut(); go.focus(); }), btn('이대로 보내기', () => { shut(); read(blob); }, 'btn hot')), small('가린 곳은 지워진 채로 가요.'));
       (sheet.open ? sheet : document.body).append(w); w.hidden = false; w.querySelector('.btn').focus({ focusVisible: false });
     }
     async function read(blob) {
-      const mine = ctrl = new AbortController(); go.hidden = true; less.disabled = true; halt.hidden = false; told.textContent = '클로드가 읽고 있어요. 1분쯤 걸릴 수 있어요…';
+      const who = whoLabel(), mine = ctrl = new AbortController(); go.hidden = true; less.disabled = true; halt.hidden = false; told.textContent = `${who}가 읽고 있어요. 잠시만 기다려 주세요…`;
       try {
-        const got = lines((await M.think(ASK, '너는 표를 정확하게 옮겨 적는 비서야.', mine.signal, () => {}, { images: [blob] })).text); if (mine.signal.aborted) return;
+        const raw = M.seeImage
+          ? await M.seeImage(blob, ASK, '너는 표를 정확하게 옮겨 적는 비서야.', mine.signal)
+          : (await M.think(ASK, '너는 표를 정확하게 옮겨 적는 비서야.', mine.signal, () => {}, { images: [blob] })).text;
+        const got = lines(raw); if (mine.signal.aborted) return;
         if (!got?.out.length) { told.textContent = '표에서 날짜와 시간을 읽지 못했어요. 표가 크게 나오게 다시 찍어 주세요.'; return; }
         away.click(); told.textContent = `${got.out.length}일을 읽었어요. 미리보기를 확인하고 반영해 주세요.${got.missed ? ` 읽지 못한 줄이 ${got.missed}개 있으니 직접 적어 주세요.` : ''}`; done(got);
       } catch (e) { if (ctrl == mine) told.textContent = mine.signal.aborted ? '멈췄어요.' : e?.told ?? '사진을 읽지 못했어요. 잠시 뒤에 다시 눌러 주세요.'; }

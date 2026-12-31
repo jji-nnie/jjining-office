@@ -5,11 +5,13 @@ window.meeting = (() => {
   // PAGE is used like a folder : every topic gets a page of its own in it, "1] 2026.12.29 주제 …". What was written before that (12/28) stays on PAGE itself
   const RELAY = 'jjining relay', LAW = '법령(Korean law)'; // the connectors' names in claude.ai
   const ROUNDS = [1, 2, 3, 5];
-  const S = { claude: 'wait', notion: 'wait', gemini: 'wait', gpt: 'wait', busy: null, run: null, plan: { n: 3, off: [] }, error: '', note: '', looking: false }, ears = [];
+  const S = { claude: 'wait', notion: 'wait', gemini: 'wait', gpt: 'wait', relay: 'no', models: {}, busy: null, run: null, plan: { n: 3, off: [] }, error: '', note: '', looking: false }, ears = [];
+  const apiAi = { gemini: false, gpt: false };
   try { const p = JSON.parse(localStorage['office-talk']); if (ROUNDS.includes(p.n) && Array.isArray(p.off)) S.plan = { n: p.n, off: p.off.filter(w => w == 'gemini' || w == 'gpt') }; } catch { /* first visit */ }
   const plan = part => { Object.assign(S.plan, part); try { localStorage['office-talk'] = JSON.stringify(S.plan); } catch { /* only for this visit */ } tell(); };
   const tell = () => { ears.forEach(f => f()); show(); };
   let sample = null, mcp = null, relay = null, law = null, link = null, knock = null;
+  const host = () => sample ? 'claude' : apiAi.gemini ? 'gemini' : apiAi.gpt ? 'gpt' : '';
 
   const all = () => store.all('meetings').reverse(), latest = () => all()[0];
   const mark = (m, r) => m.tag + (r > 1 ? ` (${r})` : '');
@@ -21,9 +23,9 @@ window.meeting = (() => {
 
   // the pixel room says what is really going on
   function show() {
-    const m = latest(), r = m && rounds(m); window.scene?.board(m?.topic);
+    const m = latest(), r = m && rounds(m), lead = host(); window.scene?.board(m?.topic);
     const said = m?.turns.findLast(t => t.round == r && ['claude', 'gemini', 'gpt'].includes(t.who))?.who; // one bubble for the three neighbours, for whoever is thinking or spoke last
-    for (const w of ['claude', 'gemini', 'gpt']) window.scene?.say(w, S.busy ? S.busy.who == w ? '생각 중…' : '' : said ? said == w ? '의견 냈어요' : '' : w == 'claude' && S.claude == 'on' ? '회의해요' : '');
+    for (const w of ['claude', 'gemini', 'gpt']) window.scene?.say(w, S.busy ? S.busy.who == w ? '생각 중…' : '' : said ? said == w ? '의견 냈어요' : '' : w == lead && S[w] == 'on' ? '회의해요' : '');
     const desk = !S.busy && (window.team?.bubble() ?? window.jobs?.bubble()); if (desk) for (const w of ['claude', 'gemini', 'gpt']) window.scene?.say(w, w == desk[0] ? desk[1] : '');
     const bird = m && doorOf(m) && (turn(m, 'bird', r) ? '의견 냈어요' : '불러 주세요'), last = m?.turns.findLast(t => t.round == r && 'bird pickle'.includes(t.who))?.who;
     window.scene?.say('bird', last != 'pickle' && bird || ''); if (last != 'pickle' && bird) return window.scene?.say('pickle', ''); // again one bubble for two neighbours
@@ -31,6 +33,51 @@ window.meeting = (() => {
   }
 
   const doorOf = m => m.doors?.['r' + rounds(m)];
+
+  // ---- Server AI proxy (/api/ai) for Gemini & OpenAI (session-cookie authenticated)
+  const blobToB64 = blob => new Promise((ok, no) => {
+    const r = new FileReader();
+    r.onload = () => { const s = String(r.result || ''), i = s.indexOf(','); ok(i >= 0 ? s.slice(i + 1) : s); };
+    r.onerror = () => no(new Error('read_failed'));
+    r.readAsDataURL(blob);
+  });
+  async function callApiAi(who, { prompt, messages, system, image }, signal) {
+    const me = NAME[who] || who;
+    const provider = who == 'gpt' ? 'openai' : who;
+    const combined = [prompt, ...(Array.isArray(messages) ? messages.map(m => m?.text ?? m?.content ?? '') : [])].filter(Boolean).join('\n');
+    const blocked = window.shield?.noGo?.(combined);
+    if (blocked) throw { told: blocked };
+    const ctrl = new AbortController(), onAbort = () => ctrl.abort(), late = setTimeout(onAbort, 60000);
+    signal?.addEventListener('abort', onAbort);
+    try {
+      const res = await fetch('/api/ai', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider, prompt, messages, system, ...(image ? { image } : {}) }),
+        signal: ctrl.signal
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) {
+        if (who == 'gpt' && data?.code == 'insufficient_quota') {
+          try { window.care?.save?.({ empty: Date.now() }); } catch { /* ignore */ }
+        }
+        if (res.status == 401) throw { told: '로그인이 필요해요. 비밀번호를 입력해 로그인한 뒤 다시 이용해 주세요.' };
+        throw { code: data?.code || 'api_error', told: data?.error || `${me}의 답을 받지 못했어요. 잠시 뒤에 다시 시도해 주세요.` };
+      }
+      const text = String(data.text || '').trim();
+      if (!text) throw { code: 'empty', told: `${me}가 답변을 만들지 못했어요. 다시 시도해 주세요.` };
+      return text + (data.truncated ? '\n(답이 길어서 여기까지만 왔어요.)' : '');
+    } catch (e) {
+      if (signal?.aborted) throw { code: 'cancelled', told: '멈췄어요.' };
+      if (ctrl.signal.aborted) throw { code: 'timeout', told: `${me} 응답 시간이 초과되었어요. 잠시 뒤에 다시 시도해 주세요.` };
+      if (e?.told) throw e;
+      throw { told: `${me} 서버에 연결하지 못했어요. 잠시 뒤에 다시 시도해 주세요.` };
+    } finally {
+      clearTimeout(late);
+      signal?.removeEventListener('abort', onAbort);
+    }
+  }
 
   // ---- 클로드, 제미나이 and 챗GPT
   const rule = me => `너는 "찌닝 오피스" 회의실에 앉아 있는 ${me}야. 찌닝의 고민을 듣고 실제로 도움이 되는 의견을 내.
@@ -43,14 +90,19 @@ window.meeting = (() => {
   const GUESTS = { gemini: 'ask_gemini', gpt: 'ask_chatgpt' }; // in the order they speak after 클로드
   const script = m => `<회의>\n주제 : ${m.topic}\n${m.turns.map(t => `${NAME[t.who]} : ${t.text}`).join('\n\n')}\n</회의>`;
   const ASK = {
-    say: (m, r) => `${RULE}\n\n${script(m)}\n\n${r > 1 ? '지금까지 나온 말에 이어서, 클로드의 다음 의견을 말해. 찌닝이나 다른 AI가 한 말이 있으면 그 말에 직접 답하고, 앞에서 한 말을 되풀이하지 마.' : '이 주제에 대한 클로드의 첫 의견을 말해.'} 3문장에서 5문장으로, 바로 해 볼 수 있는 행동 하나를 꼭 넣어.`,
-    sum: m => `${RULE}\n\n${script(m)}\n\n이 회의를 정리해. 첫 줄은 "결론 : "으로 시작하는 한 문장, 그 아래에 "할 일 : "로 시작하는 줄을 1개에서 3개 써. 의견이 갈린 곳이 있으면 마지막에 "더 생각할 점 : " 한 줄을 더해. 회의에 나오지 않은 내용은 넣지 마.`
+    say: (m, r, me = '클로드') => `${rule(me)}\n\n${script(m)}\n\n${r > 1 ? `지금까지 나온 말에 이어서, ${me}의 다음 의견을 말해. 찌닝이나 다른 AI가 한 말이 있으면 그 말에 직접 답하고, 앞에서 한 말을 되풀이하지 마.` : `이 주제에 대한 ${me}의 첫 의견을 말해.`} 3문장에서 5문장으로, 바로 해 볼 수 있는 행동 하나를 꼭 넣어.`,
+    sum: (m, me = '클로드') => `${rule(me)}\n\n${script(m)}\n\n이 회의를 정리해. 첫 줄은 "결론 : "으로 시작하는 한 문장, 그 아래에 "할 일 : "로 시작하는 줄을 1개에서 3개 써. 의견이 갈린 곳이 있으면 마지막에 "더 생각할 점 : " 한 줄을 더해. 회의에 나오지 않은 내용은 넣지 마.`
   };
   const GONE = ['not_granted', 'sampling_disabled', 'capability_disabled', 'capability_removed'];
   async function ask(kind, id, round) {
-    if (S.busy || !sample) return false; const ctrl = new AbortController(), busy = S.busy = { who: 'claude', kind, id, round, text: '', stop: () => ctrl.abort() }; S.error = ''; tell();
+    if (S.busy) return false;
+    if (!sample) {
+      const lead = host(); if (!lead) return false;
+      return askApi(lead, kind, id, round);
+    }
+    const ctrl = new AbortController(), busy = S.busy = { who: 'claude', kind, id, round, text: '', stop: () => ctrl.abort() }; S.error = ''; tell();
     try {
-      const m = store.get('meetings', id), out = await sample(ASK[kind](m, round), { signal: ctrl.signal, cache: false, modelTier: 'default', onText: ({ text }) => { busy.text = text; ears.forEach(f => f('text')); } });
+      const m = store.get('meetings', id), out = await sample(ASK[kind](m, round, '클로드'), { signal: ctrl.signal, cache: false, modelTier: 'default', onText: ({ text }) => { busy.text = text; ears.forEach(f => f('text')); } });
       const text = out.text.trim() + (out.truncated ? '\n(답이 길어서 여기까지만 왔어요.)' : ''); if (!text) throw { code: 'empty' };
       const now = store.get('meetings', id); if (!now) return false;
       if (kind == 'sum') store.edit('meetings', id, { sums: { ...now.sums, ['r' + round]: text } }); else store.edit('meetings', id, { turns: [...now.turns, { who: 'claude', round, text }] });
@@ -60,24 +112,60 @@ window.meeting = (() => {
       S.error = ctrl.signal.aborted ? '멈췄어요. 다시 물어볼 수 있어요.' : GONE.includes(e?.code) ? '클로드를 쓸 수 없어요. claude.ai 에서 열고, 물어보면 허용을 눌러 주세요.' : e?.code == 'rate_limited' ? '지금은 클로드 사용량이 다 찼어요. 잠시 뒤에 다시 눌러 주세요.' : '클로드의 답을 받지 못했어요. 다시 눌러 주세요.'; return false;
     } finally { if (S.busy == busy) S.busy = null; if (!store.get('meetings', id)) S.error = ''; tell(); }
   }
+  async function askApi(who, kind, id, round) {
+    if (S.busy || !apiAi[who]) return false;
+    const me = NAME[who], ctrl = new AbortController(), busy = S.busy = { who, kind, id, round, text: '', stop: () => { busy.stopped = true; ctrl.abort(); } }; S.error = ''; tell();
+    try {
+      const m = store.get('meetings', id); if (!m) return false;
+      const prompt = kind == 'sum'
+        ? `${script(m)}\n\n이 회의를 정리해. 첫 줄은 "결론 : "으로 시작하는 한 문장, 그 아래에 "할 일 : "로 시작하는 줄을 1개에서 3개 써. 의견이 갈린 곳이 있으면 마지막에 "더 생각할 점 : " 한 줄을 더해. 회의에 나오지 않은 내용은 넣지 마.`
+        : `${script(m)}\n\n${m.turns.length ? `지금까지 나온 말에 이어서, ${me}의 의견을 말해. 앞에서 나온 말에 직접 답하고, 동의하면 이유나 새로운 방법을 더하고, 생각이 다르면 다르다고 말해. 앞의 말을 되풀이하지 마.` : `이 주제에 대한 ${me}의 첫 의견을 말해.`} 3문장에서 5문장으로, 바로 해 볼 수 있는 행동 하나를 꼭 넣어.`;
+      const text = await callApiAi(who, { prompt, system: rule(me) }, ctrl.signal);
+      const now = store.get('meetings', id); if (!now) return false;
+      if (kind == 'sum') store.edit('meetings', id, { sums: { ...now.sums, ['r' + round]: text } });
+      else if (!turn(now, who, round)) store.edit('meetings', id, { turns: [...now.turns, { who, round, text }] });
+      return true;
+    } catch (e) {
+      S.error = ctrl.signal.aborted ? '멈췄어요. 다시 물어볼 수 있어요.' : e?.told ?? `${me}의 답을 받지 못했어요. 다시 시도해 주세요.`;
+      return false;
+    } finally { if (S.busy == busy) S.busy = null; if (!store.get('meetings', id)) S.error = ''; tell(); }
+  }
   const LINK = { needs_reauth: '중계 서버의 연결이 끊겼어요. claude.ai 설정의 커넥터에서 다시 연결해 주세요.', approval_required: '다른 AI를 부르는 허용 창이 뜨면 허용을 눌러 주세요.', consent_required: '다른 AI를 부르는 허용 창이 뜨면 허용을 눌러 주세요.' };
-  // a meeting goes round the table n times : 클로드, then each guest, everyone hearing what was said before. Every answer goes to Notion as soon as it is spoken, so closing the office half way loses little. Then it goes behind the door and is summed up.
+  // a meeting goes round the table n times
   async function talk(id, first, n) {
     const run = S.run = { id, of: n, at: 1, stopped: false, stop() { run.stopped = true; S.busy?.stop(); tell(); } }; let whole = false;
-    for (let i = 0; i < n && !run.stopped; i++) {
-      run.at = i + 1; if (!await ask('say', id, first + i)) break; record(id, 'say', first + i, false, true); // not waited for : the talk goes on
-      for (const who in GUESTS) if (!run.stopped && relay && S[who] != 'no' && !S.plan.off.includes(who) && !turn(store.get('meetings', id) ?? { turns: [] }, who, first + i)) { await invite(who, id, first + i); if (turn(store.get('meetings', id) ?? { turns: [] }, who, first + i)) record(id, who, first + i, false, true); }
-      whole = i == n - 1 && !run.stopped;
+    if (sample) {
+      for (let i = 0; i < n && !run.stopped; i++) {
+        run.at = i + 1; if (!await ask('say', id, first + i)) break; record(id, 'say', first + i, false, true);
+        for (const who in GUESTS) if (!run.stopped && (relay || apiAi[who]) && S[who] != 'no' && !S.plan.off.includes(who) && !turn(store.get('meetings', id) ?? { turns: [] }, who, first + i)) { await invite(who, id, first + i); if (turn(store.get('meetings', id) ?? { turns: [] }, who, first + i)) record(id, who, first + i, false, true); }
+        whole = i == n - 1 && !run.stopped;
+      }
+    } else {
+      const speakers = ['gemini', 'gpt'].filter(w => apiAi[w] && !S.plan.off.includes(w));
+      if (!speakers.length && host()) speakers.push(host());
+      for (let i = 0; i < n && !run.stopped; i++) {
+        run.at = i + 1; let spokeAny = false;
+        for (const who of speakers) {
+          if (run.stopped) break;
+          if (!turn(store.get('meetings', id) ?? { turns: [] }, who, first + i)) {
+            const ok = await askApi(who, 'say', id, first + i);
+            if (ok) spokeAny = true;
+          }
+        }
+        if (!spokeAny) break;
+        whole = i == n - 1 && !run.stopped;
+      }
     }
     S.run = null; if (!store.get('meetings', id)) S.error = ''; else if (run.stopped) S.error = '회의를 멈췄어요. 이어서 더 이야기할 수 있어요.'; tell(); await line;
-    for (let i = 0, last; i < 40; i++) { const m = store.get('meetings', id), x = m && missing(m); if (!x || last == String(x)) break; last = String(x); await record(id, ...x, x[0] != 'pickle'); } // what did not arrive, then the place for 피클
-    const m = store.get('meetings', id); if (m) await openDoor({ ...m, id }, true); if (m && whole && n > 1) await sum({ ...m, id });
+    if (mcp) for (let i = 0, last; i < 40; i++) { const m = store.get('meetings', id), x = m && missing(m); if (!x || last == String(x)) break; last = String(x); await record(id, ...x, x[0] != 'pickle'); }
+    const m = store.get('meetings', id); if (m && relay) await openDoor({ ...m, id }, true); if (m && whole && n > 1) await sum({ ...m, id });
   }
-  async function sum(m) { const r = rounds(m); if (!S.run && await ask('sum', m.id, r)) await record(m.id, 'sum', r); }
-  // claude.ai shows one permission window at a time, and refuses a call that needs another one meanwhile. So until Notion has answered once, a guest is called only after that write, or after 20 seconds
+  async function sum(m) { const r = rounds(m); if (!S.run && await ask('sum', m.id, r) && mcp) await record(m.id, 'sum', r); }
   let calm = false; const rest = ms => new Promise(ok => setTimeout(ok, ms)), turnForAsking = () => calm ? null : Promise.race([line, rest(20000)]);
-  async function invite(who, id, round) { // one guest hears what was said so far, then answers once. A call that fails is made once more; nobody is waited for longer than 45 seconds, and the meeting goes on without the one who does not come
-    if (S.busy || !store.get('meetings', id)) return; const me = NAME[who], ctrl = new AbortController(), busy = S.busy = { who, kind: 'say', id, round, text: '', stop: () => { busy.stopped = true; ctrl.abort(); } }; tell();
+  async function invite(who, id, round) {
+    if (S.busy || !store.get('meetings', id)) return;
+    if (!relay && apiAi[who]) { await askApi(who, 'say', id, round); return; }
+    const me = NAME[who], ctrl = new AbortController(), busy = S.busy = { who, kind: 'say', id, round, text: '', stop: () => { busy.stopped = true; ctrl.abort(); } }; tell();
     try {
       const m = store.get('meetings', id), prompt = `${script(m)}\n\n이 주제에 대한 ${me}의 의견을 말해. 앞에서 나온 말에 직접 답하고, 동의하면 이유나 새로운 방법을 더하고, 생각이 다르면 다르다고 말해. 앞의 말을 되풀이하지 마. ${round > 1 ? '새로 나온 질문이나 반대 의견에 먼저 답하고, 생각이 바뀌었으면 바뀌었다고 말해. ' : ''}3문장에서 5문장으로 써.`;
       const call = async () => { const late = setTimeout(() => ctrl.abort(), 45000); try { return await relay.callTool(RELAY, GUESTS[who], { prompt, system: rule(me) }, { signal: ctrl.signal, cache: false }); } finally { clearTimeout(late); } };
@@ -88,19 +176,30 @@ window.meeting = (() => {
       if (now && !turn(now, who, round)) { const i = now.turns.findLastIndex(t => t.round == round && before.includes(t.who)) + 1; store.edit('meetings', id, { turns: [...now.turns.slice(0, i), { who, round, text }, ...now.turns.slice(i)] }); }
     } catch (e) {
       const told = e?.code == 'tool_error' && /(?:제미나이|챗GPT|중계 서버|회의 내용|질문이)[^"\\\n]*/.exec(e.message ?? '')?.[0];
-      if (who == 'gpt' && S.gpt == 'maybe' && !busy.stopped && !ctrl.signal.aborted && !(told && !/아직 없어요/.test(told)) && !LINK[e?.code] && !e?.retryable) S.gpt = 'no'; // its key is not in the relay server yet
+      if (who == 'gpt' && S.gpt == 'maybe' && !busy.stopped && !ctrl.signal.aborted && !(told && !/아직 없어요/.test(told)) && !LINK[e?.code] && !e?.retryable) S.gpt = 'no';
       else S.error = [S.error, busy.stopped ? `${me}는 이번에 건너뛰었어요.` : `${me}는 답이 없어서 빼고 이어 갔어요.` + (told || LINK[e?.code] ? ` (${(told || LINK[e?.code]).trim()})` : '') + ' 다음 바퀴에는 저절로 다시 불러요.'].filter(Boolean).join(' ');
     } finally { if (S.busy == busy) S.busy = null; if (!store.get('meetings', id)) S.error = ''; tell(); }
   }
-  // one piece of work for one AI, outside any meeting (jobs.js, team.js). Throws { told } with a reason 찌닝 can read
-  async function think(prompt, system, signal, onText, extra = {}) { // 클로드, with web search or with tools when extra says so
+  async function think(prompt, system, signal, onText, extra = {}) {
     try {
       if (!sample) throw { code: 'not_granted' }; const out = await sample(`${system}\n\n${prompt}`, { signal, ...(extra.tools ? {} : { cache: false }), modelTier: 'default', onText: ({ text }) => onText(text), ...extra }), text = out.text.trim(); if (!text) throw { code: 'empty' }; return { text: text + (out.truncated ? '\n(글이 길어서 여기까지만 왔어요.)' : ''), sources: out.sources ?? [] };
-    } catch (e) { if (GONE.includes(e?.code)) { S.claude = 'no'; tell(); } throw { told: GONE.includes(e?.code) ? '클로드를 쓸 수 없어요. claude.ai 에서 열고, 물어보면 허용을 눌러 주세요.' : e?.code == 'rate_limited' ? '지금은 클로드 사용량이 다 찼어요. 잠시 뒤에 다시 시켜 주세요.' : undefined }; }
+    } catch (e) { if (GONE.includes(e?.code)) { S.claude = 'no'; tell(); } throw { told: GONE.includes(e?.code) ? '클로드는 아직 연결 전이에요.' : e?.code == 'rate_limited' ? '지금은 클로드 사용량이 다 찼어요. 잠시 뒤에 다시 시켜 주세요.' : undefined }; }
   }
   const canSearch = async () => { try { return !!(await sample?.limits?.())?.webSearch; } catch { return false; } };
-  const canSee = async () => { try { return !!(await sample?.limits?.())?.images; } catch { return false; } };
-  // is the law connector really answering? One article is read from it. Resolves '' when it is fine, or the reason in words 찌닝 can read
+  const canSee = async () => {
+    if (apiAi.gemini) return true;
+    try { if ((await sample?.limits?.())?.images) return true; } catch { /* ignore */ }
+    return apiAi.gpt;
+  };
+  async function seeImage(blob, prompt, system, signal) {
+    if (sample) {
+      try { if ((await sample.limits?.())?.images) return (await think(prompt, system, signal, () => {}, { images: [blob] })).text; } catch { /* fallback to api */ }
+    }
+    const who = apiAi.gemini ? 'gemini' : apiAi.gpt ? 'gpt' : '';
+    if (!who) throw { told: '사진을 읽을 AI 비서(제미나이)가 아직 연결 전이에요.' };
+    const data = await blobToB64(blob);
+    return callApiAi(who, { prompt, system, image: { mimeType: blob.type || 'image/png', data } }, signal);
+  }
   async function checkLaw(signal) {
     const ctrl = new AbortController(), end = () => ctrl.abort(), late = setTimeout(end, 40000); signal.addEventListener('abort', end);
     try {
@@ -113,7 +212,9 @@ window.meeting = (() => {
   const articled = t => /^\s*제\d+조/m.test(t) && !/NOT_FOUND|UNCONFIRMED|UPSTREAM/.test(t.slice(0, 400));
   async function askLaw(tool, input, signal, more) { const r = await law.callTool(LAW, tool, input, { signal, ...more }), t = typeof r.payload == 'string' ? r.payload : r.result?.content?.map(c => c.text ?? '').join('\n') || JSON.stringify(r.payload ?? ''); if (!t.trim()) throw new Error('결과가 없어요.'); return t; }
   async function solo(who, prompt, system, signal, onText) {
-    if (who == 'claude') return (await think(prompt, system, signal, onText)).text; const me = NAME[who];
+    if (who == 'claude') return (await think(prompt, system, signal, onText)).text;
+    if (apiAi[who]) return callApiAi(who, { prompt, system }, signal);
+    if (!relay) throw { told: `${NAME[who] || who}는 아직 연결 전이에요.` };
     const ctrl = new AbortController(), end = () => ctrl.abort(), late = setTimeout(end, 90000); signal.addEventListener('abort', end);
     try {
       let p = (await relay.callTool(RELAY, GUESTS[who], { prompt, system }, { signal: ctrl.signal, cache: false })).payload; if (typeof p == 'string') try { p = JSON.parse(p); } catch { p = { text: p }; }
@@ -121,7 +222,6 @@ window.meeting = (() => {
     } catch (e) { throw { told: e?.code == 'tool_error' && /(?:제미나이|챗GPT|중계 서버|회의 내용|질문이)[^"\\\n]*/.exec(e.message ?? '')?.[0] || LINK[e?.code] || undefined }; }
     finally { clearTimeout(late); }
   }
-  // ---- 버드 : every round is put behind the door. 버드 reads it at an address that never changes, when 찌닝 calls (버드 cannot come on a schedule)
   let opening = false;
   async function openDoor(m, quiet) {
     const r = rounds(m); if (opening || S.busy || S.run || !relay || doorOf(m) || !turn(m, 'claude', r)) return; opening = true; if (!quiet) { S.error = ''; S.note = '버드 전용 문을 여는 중이에요.'; } tell();
@@ -139,13 +239,15 @@ window.meeting = (() => {
   }
   // ok : 찌닝 has seen the warning about something private in the words
   function start(topic, ok) {
-    if (!ok && window.shield.scan(topic).length || S.busy || S.run || !sample || !store.can('meetings')) return false; const d = new Date(), t = `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
+    if (window.shield?.stop?.(topic, ok) || S.busy || S.run || !host() || !store.can('meetings')) return false; const d = new Date(), t = `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
     const tags = all().map(m => m.tag); let tag = t; for (let i = 2; tags.includes(tag); i++) tag = `${t} #${i}`;
-    const id = store.add('meetings', { topic, tag, turns: [], sums: {}, notion: {} }); S.note = ''; record(id, 'topic', 1); talk(id, 1, S.plan.n); return true; // the topic is in Notion before anyone speaks
+    const id = store.add('meetings', { topic, tag, turns: [], sums: {}, notion: {} }); S.note = ''; if (mcp) record(id, 'topic', 1); talk(id, 1, S.plan.n); return true;
   }
   function more(m, mine, ok) {
-    if (mine && !ok && window.shield.scan(mine).length || S.busy || S.run || !sample || !store.can('meetings')) return false; let r = rounds(m); if (turn(m, 'claude', r)) r++;
-    if (mine) store.edit('meetings', m.id, { turns: [...m.turns, { who: 'me', round: r, text: mine }] }), record(m.id, 'me', r); talk(m.id, r, S.plan.n); return true;
+    if ((mine && window.shield?.stop?.(mine, ok)) || S.busy || S.run || !host() || !store.can('meetings')) return false;
+    let r = rounds(m); if (turn(m, host(), r) || ['claude', 'gemini', 'gpt'].some(w => turn(m, w, r))) r++;
+    if (mine) store.edit('meetings', m.id, { turns: [...m.turns, { who: 'me', round: r, text: mine }] }), mcp && record(m.id, 'me', r);
+    talk(m.id, r, S.plan.n); return true;
   }
 
   // ---- 노션 회의록. A write happens once per click; if its result is unclear, the page is read before writing again.
@@ -272,9 +374,60 @@ window.meeting = (() => {
     if (d && !knock) { const r = rounds(m); knock = { id: d }; knock.stop = relay.watchTool(RELAY, 'door_read', { id: d }, ev => { if (ev.type == 'data' && store.can('meetings')) heard(m.id, r, ev.result); }, { refetchInterval: 20000, cache: { staleTime: 0 } }); }
   }
 
-  store.on(name => { if (name == 'meetings') { if (S.gpt == 'maybe' && store.can('meetings') && all().some(m => m.turns.some(t => t.who == 'gpt'))) S.gpt = 'on'; follow(); tell(); catchUp(); } });
-  (async () => { try { sample = await window.claude?.use?.('sample') ?? null; } catch { /* stays off */ } S.claude = sample ? 'on' : 'no'; tell(); })();
-  (async () => { try { mcp = await window.claude?.use?.('mcp') ?? null; link = mcp; const l = mcp && await mcp.listTools().catch(() => null); if (l?.servers.some(s => s.server == RELAY)) relay = mcp; if (l?.servers.some(s => s.server == LAW && !s.error)) law = mcp; if (l && !l.servers.some(s => s.server == 'Notion')) mcp = null; } catch { mcp = null; } S.gemini = relay ? 'on' : 'no'; S.gpt = relay ? store.can('meetings') && all().some(m => m.turns.some(t => t.who == 'gpt')) ? 'on' : 'maybe' : 'no'; S.notion = mcp ? 'on' : 'no'; follow(); tell(); catchUp(); })();
+  let aiSynced = false, aiChecking = false;
+  async function refreshAi(force = false) {
+    if (window.claude?.use) return;
+    if (store.S.mode != 'api' || !store.S.user) {
+      aiSynced = false;
+      const had = apiAi.gemini || apiAi.gpt || S.gemini == 'wait' || S.gpt == 'wait';
+      apiAi.gemini = apiAi.gpt = false;
+      S.gemini = 'no'; S.gpt = 'no'; S.relay = 'no'; S.models = {};
+      if (had) tell();
+      return;
+    }
+    if (aiChecking || (aiSynced && !force)) return;
+    aiChecking = true;
+    try {
+      const res = await fetch('/api/ai', { credentials: 'same-origin', cache: 'no-store' });
+      const data = res.ok ? await res.json().catch(() => null) : null;
+      if (data?.ok && data.providers) {
+        apiAi.gemini = !!data.providers.gemini?.configured;
+        apiAi.gpt = !!data.providers.openai?.configured;
+        S.gemini = apiAi.gemini ? 'on' : 'no';
+        S.gpt = apiAi.gpt ? 'on' : 'no';
+        S.models = {
+          ...(data.providers.gemini?.model ? { gemini: data.providers.gemini.model } : {}),
+          ...(data.providers.openai?.model ? { gpt: data.providers.openai.model } : {})
+        };
+        aiSynced = true;
+      } else {
+        apiAi.gemini = apiAi.gpt = false;
+        S.gemini = 'no'; S.gpt = 'no'; S.models = {};
+      }
+    } catch {
+      apiAi.gemini = apiAi.gpt = false;
+      S.gemini = 'no'; S.gpt = 'no';
+    } finally {
+      aiChecking = false;
+      tell();
+    }
+  }
+
+  store.on(name => {
+    if (name == 'status') refreshAi();
+    if (name == 'meetings') { if (S.gpt == 'maybe' && store.can('meetings') && all().some(m => m.turns.some(t => t.who == 'gpt'))) S.gpt = 'on'; follow(); tell(); catchUp(); }
+  });
+  (async () => {
+    if (!window.claude?.use) {
+      S.claude = 'no'; S.notion = 'no'; S.relay = 'no';
+      if (store.S.mode == 'api' && store.S.user) await refreshAi();
+      else { S.gemini = 'no'; S.gpt = 'no'; tell(); }
+      return;
+    }
+    try { sample = await window.claude?.use?.('sample') ?? null; } catch { /* stays off */ } S.claude = sample ? 'on' : 'no'; tell();
+    try { mcp = await window.claude?.use?.('mcp') ?? null; link = mcp; const l = mcp && await mcp.listTools().catch(() => null); if (l?.servers.some(s => s.server == RELAY)) relay = mcp; if (l?.servers.some(s => s.server == LAW && !s.error)) law = mcp; if (l && !l.servers.some(s => s.server == 'Notion')) mcp = null; } catch { mcp = null; }
+    S.relay = relay ? 'on' : 'no'; S.gemini = relay ? 'on' : 'no'; S.gpt = relay ? store.can('meetings') && all().some(m => m.turns.some(t => t.who == 'gpt')) ? 'on' : 'maybe' : 'no'; S.notion = mcp ? 'on' : 'no'; follow(); tell(); catchUp();
+  })();
   const leave = id => { if (S.run?.id == id) S.run.stop(); else if (S.busy?.id == id) S.busy.stop(); S.error = S.note = ''; }; // 찌닝 deletes this meeting : nobody goes on talking about it
-  return { S, leave, revise, words: mine, drop, back, alone: m => !!m.page || !old(m), URL, PAGE, urlOf, nameOf, NAME, HINT, solo, think, canSearch, canSee, checkLaw, articled, law: askLaw, put, follow, on: f => ears.push(f), all, latest, rounds, turn, mark, waiting, missing, start, more, sum, plan, ROUNDS, record, look, show, openDoor, doorOf, outside, isWriting: () => writing, test: { safe, section, compose } };
+  return { S, host, refreshAi, seeImage, leave, revise, words: mine, drop, back, alone: m => !!m.page || !old(m), URL, PAGE, urlOf, nameOf, NAME, HINT, solo, think, canSearch, canSee, checkLaw, articled, law: askLaw, put, follow, on: f => ears.push(f), all, latest, rounds, turn, mark, waiting, missing, start, more, sum, plan, ROUNDS, record, look, show, openDoor, doorOf, outside, isWriting: () => writing, test: { safe, section, compose } };
 })();
