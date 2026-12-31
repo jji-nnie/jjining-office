@@ -7,7 +7,7 @@ window.team = (() => {
   const CAT_KO = { law: '법령 원문', ordinance: '자치법규 원문', admin_rule: '행정규칙', interpretation: '질의회신·법령해석' };
   const ROLES = [{ part: '법과 규정에서 조심할 점', who: 'claude' }, { part: '비슷한 사례', who: 'claude' }, { part: '진행 순서와 준비 체크리스트', who: 'gemini' }, { part: '예산과 위험한 점', who: 'gpt' }];
   const tell = why => { ears.forEach(f => f(why)); if (why != 'text') M.show(); };
-  const roles = () => { const r = store.get('home', 'team'); return { list: (r?.list?.length ? r.list : ROLES).map(x => ({ ...x })), pickle: r?.pickle ?? true }; };
+  const roles = () => { const r = store.get('home', 'team'); return { list: (r?.list?.length ? r.list : ROLES).map(x => ({ ...x })), pickle: r?.pickle ?? true, muse: r?.muse ?? true }; };
   const all = () => store.all('team').reverse(), last = j => j.log.findLast(l => l.by != 'me');
   const kind = part => /(?<![방문기비해수용요어화])법|규정|조례|자치법규|행정규칙|훈령|예규|고시|질의회신|유권해석|저촉/.test(part) ? 'law' : /사례|자료 조사|최신|현황|트렌드/.test(part) ? 'web' : '';
   const state = j => run.has(j.id) ? 'work' : j.ok ? 'ok' : j.log.length && j.log.at(-1).by != 'me' ? 'report' : 'stuck';
@@ -237,7 +237,24 @@ ${form == '업무보고' ? '- 위에 적힌 절 순서 대신, 절은 "추진 �
         }
         text = j.review ? await synth(ASK.final, 'final') : j.draft;
       }
-      const [good, wrong] = P.check(text), stamped = window.aiGuard?.stampDraft?.(good) ?? good, f = fresh(); store.edit('team', id, { ok: 0, log: [...f.log, { by: leadWho, text: stamped, at: Date.now(), ...(wrong ? { fixed: true } : {}) }].slice(-KEEP) }); came = true;
+      const [good, wrong] = P.check(text), stamped = window.aiGuard?.stampDraft?.(good) ?? good, f = fresh();
+      const nextLog = [...f.log, { by: leadWho, text: stamped, at: Date.now(), ...(wrong ? { fixed: true } : {}) }].slice(-KEEP);
+      const nextDoc = { ...f, log: nextLog };
+      const autoBriefs = buildBatonBriefs(nextDoc);
+      const prevBaton = f.baton && typeof f.baton == 'object' ? f.baton : {};
+      const nextBaton = {
+        pickle: {
+          on: prevBaton.pickle?.on ?? (f.pickle ?? true),
+          brief: prevBaton.pickle?.brief || ((prevBaton.pickle?.on ?? (f.pickle ?? true)) ? autoBriefs.pickle : ''),
+          result: prevBaton.pickle?.result ?? ''
+        },
+        muse: {
+          on: prevBaton.muse?.on ?? (f.muse ?? true),
+          brief: prevBaton.muse?.brief || ((prevBaton.muse?.on ?? (f.muse ?? true)) ? autoBriefs.muse : ''),
+          result: prevBaton.muse?.result ?? ''
+        }
+      };
+      store.edit('team', id, { ok: 0, log: nextLog, baton: nextBaton }); came = true;
     } catch (e) { errors.set(id, now.stopped ? '멈췄어요. 이어서 할 수 있어요.' : e?.told ?? '답을 받지 못했어요. 이어서 하기를 눌러 주세요.'); }
     if (came && Object.keys(why).length) errors.set(id, Object.entries(why).map(([i, t]) => `${i == 'review' ? '검토' : j.roles[i].part} : ${t}`).join('\n'));
     run.delete(id); tell('stop'); if (came) { ears.forEach(f => f('came', { id })); note(id); }
@@ -248,7 +265,7 @@ ${form == '업무보고' ? '- 위에 적힌 절 순서 대신, 절은 "추진 �
     const leadWho = lead(); if (!leadWho) { errors.set('__guard__', '연결된 AI 비서가 아직 없어요.'); tell(); return false; }
     const checked = checkSend(text, leadWho); if (!checked.ok) { errors.set('__guard__', checked.reason); tell(); return false; } errors.delete('__guard__');
     if (!can()) return false; const r = roles(), list = r.list.filter(x => x.part.trim()).map(x => ({ part: x.part.trim(), who: (kind(x.part) == 'law' && M.hasTools?.() && J.ready('claude')) ? 'claude' : J.ready(x.who) ? x.who : leadWho })); if (!list.length) return false;
-    const id = store.add('team', { text: checked.text, form: form || '업무보고', lead: leadWho, roles: list, pickle: r.pickle, got: {}, draft: '', review: null, log: [], ok: 0 }); if (id) go(id); return id;
+    const id = store.add('team', { text: checked.text, form: form || '업무보고', lead: leadWho, roles: list, pickle: r.pickle, muse: r.muse, baton: { pickle: { on: !!r.pickle, brief: '', result: '' }, muse: { on: !!r.muse, brief: '', result: '' } }, got: {}, draft: '', review: null, log: [], ok: 0 }); if (id) go(id); return id;
   }
   function again(id, text, ok) {
     if (ok === false || (text && window.shield?.stop?.(text, ok))) { if (text && window.shield?.noGo?.(text)) { errors.set(id, window.shield.noGo(text)); tell(); } return false; }
@@ -256,6 +273,96 @@ ${form == '업무보고' ? '- 위에 적힌 절 순서 대신, 절은 "추진 �
     if (text) { const checked = checkSend(text, leadWho); if (!checked.ok) { errors.set(id, checked.reason); tell(); return false; } text = checked.text; }
     if (text && !store.edit('team', id, { ok: 0, log: [...j.log, { by: 'me', text, at: Date.now() }].slice(-KEEP) })) return false;
     go(id); return true;
+  }
+
+  // ---- 피클(일정·연락) · 뮤즈(웹 조사·비교) 반자동 바통 터치
+  const BATON_META = {
+    pickle: { name: '피클', role: '일정·연락', desc: '구글 캘린더 일정 중복 확인, 장소 대관·업체 전화 문의 문구' },
+    muse: { name: '뮤즈', role: '웹 조사·비교', desc: '실제 웹 최신 가격·견적·규격 비교, 후보 장소·교통·신청 페이지 조사' }
+  };
+  function buildBatonBriefs(j) {
+    const topic = String(j?.text ?? '').trim();
+    const form = formOf(j);
+    const raw = last(j)?.text || j?.draft || '';
+    const [body, ask] = P.split(raw);
+    const blanks = [...new Set([...body.matchAll(/\[([^\]\n]{1,30})\]/g)].map(m => m[1].trim()))].slice(0, 6);
+    const checkHint = ask ? ask.replace(/^확인할 점\s*:\s*/i, '').trim().slice(0, 180) : '';
+    const extraLine = [
+      blanks.length ? `빈칸 확인 항목 : ${blanks.join(', ')}` : '',
+      checkHint ? `초안 확인 사항 : ${checkHint}` : ''
+    ].filter(Boolean).join('\n');
+
+    const hasVenueOrCall = /행사|워크숍|교육|회의|캠페인|대관|장소|업체|임대|예약|섭외|식당|차량|버스|야외|홍보|출장|방문/.test(topic + ' ' + body);
+    const hasBudgetOrBuy = /예산|비용|단가|구매|구입|견적|물품|임대|대관|행사|비교|업체|선정|용역|제작|인쇄|다과|기념품|숙소|교통/.test(topic + ' ' + body);
+
+    const pickleLines = [
+      `[피클 요청 : ${form} 일정·연락 확인]`,
+      `주제 : ${topic}`,
+      ...(extraLine ? [extraLine] : []),
+      '',
+      '아래 내용을 확인해서 간결하게 정리해 줘.',
+      '1. 구글 캘린더에서 관련 기간·후보 날짜의 기존 일정 중복 여부를 확인하고, 가능한 추천 일정과 준비 마감일을 날짜 순서로 정리해 줘.',
+      hasVenueOrCall
+        ? '2. 장소 대관이나 업체·관계기관에 바로 전화·문자 문의할 때 쓸 짧은 문의 문구(예약 가능 일정, 인원·비용, 신청 마감일 확인)를 써 줘.'
+        : '2. 관계 부서·담당자에게 일정 확인이나 협조를 구할 때 바로 보낼 짧은 연락 문구를 써 줘.',
+      '3. 답변은 "일정 확인"과 "연락·문의 문구" 두 항목으로 짧게 정리해 줘. (확실하지 않은 일정은 추측하지 마)'
+    ];
+
+    const museLines = [
+      `[뮤즈 요청 : ${form} 최신 웹 조사·비교]`,
+      `주제 : ${topic}`,
+      ...(extraLine ? [extraLine] : []),
+      '',
+      '실제 웹 검색을 통해 최신 사실만 확인해서 정리해 줘.',
+      hasBudgetOrBuy
+        ? '1. 관련 품목·업체·서비스의 실제 최신 가격·견적·규격을 3개 안팎 후보로 비교표(항목, 가격/조건, 장단점, 공식 출처 URL)로 정리해 줘.'
+        : '1. 이 주제와 관련된 최신 공식 안내·사례·기준 자료 3개 안팎을 핵심 수치와 출처 URL 중심으로 비교 정리해 줘.',
+      hasVenueOrCall
+        ? '2. 후보 장소·시설의 수용 인원, 위치·교통편·주차, 공식 예약/신청 페이지 URL과 접수 마감일을 조사해 줘.'
+        : '2. 실제 신청·접수 페이지 URL, 제출 서류, 최신 마감 일정이 있으면 함께 찾아 줘.',
+      '3. 웹에서 확인되지 않은 가격이나 조건은 지어내지 말고 "확인 불가"로 적어 줘.'
+    ];
+
+    return { pickle: pickleLines.join('\n'), muse: museLines.join('\n') };
+  }
+  function batonOf(j) {
+    const auto = buildBatonBriefs(j), cur = j?.baton && typeof j.baton == 'object' ? j.baton : {};
+    const make = k => {
+      const on = cur[k]?.on ?? (k == 'pickle' ? (j?.pickle ?? true) : (j?.muse ?? true));
+      const brief = typeof cur[k]?.brief == 'string' && cur[k].brief.trim() ? cur[k].brief : (on ? auto[k] : '');
+      const result = typeof cur[k]?.result == 'string' ? cur[k].result : (k == 'pickle' && j?.dates ? j.dates : '');
+      return { on: !!on, brief, result };
+    };
+    return { pickle: make('pickle'), muse: make('muse') };
+  }
+  function setBaton(id, who, patch) {
+    const j = store.get('team', id); if (!j || !BATON_META[who] || !store.can('team')) return false;
+    const cur = batonOf(j);
+    const next = { ...cur, [who]: { ...cur[who], ...patch } };
+    if (patch.on === true && !next[who].brief.trim()) next[who].brief = buildBatonBriefs(j)[who];
+    return store.edit('team', id, { baton: next });
+  }
+  function applyBaton(id, results = {}, ok) {
+    const j = store.get('team', id); if (!j || run.has(id) || !can()) return false;
+    const cur = batonOf(j);
+    const pRes = String(results.pickle ?? cur.pickle.result ?? '').trim();
+    const mRes = String(results.muse ?? cur.muse.result ?? '').trim();
+    if (!pRes && !mRes) { errors.set(id, '피클 또는 뮤즈 결과를 먼저 붙여넣어 주세요.'); tell(); return false; }
+    const combined = [pRes, mRes].filter(Boolean).join('\n\n');
+    if (ok === false || window.shield?.stop?.(combined, ok)) {
+      if (window.shield?.noGo?.(combined)) { errors.set(id, window.shield.noGo(combined)); tell(); }
+      return false;
+    }
+    const nextBaton = {
+      pickle: { ...cur.pickle, result: pRes },
+      muse: { ...cur.muse, result: mRes }
+    };
+    store.edit('team', id, { baton: nextBaton });
+    const blocks = [];
+    if (pRes) blocks.push(`<피클 결과 (일정·연락)>\n${pRes}\n</피클 결과>`);
+    if (mRes) blocks.push(`<뮤즈 결과 (웹 조사·비교)>\n${mRes}\n</뮤즈 결과>`);
+    const prompt = `외부 에이전트(피클·뮤즈)의 실제 확인 결과를 아래에 전달해. 이 결과를 기존 ${thing(j)} 본문·표·일정·예산·체크리스트에 자연스럽게 반영해서 최종 문서로 완성해 줘.\n- 실제 확인된 날짜, 가격, 후보 장소, 출처 URL, 문의 문구로 기존 [빈칸]을 채우고, 문서 양식(${formOf(j)})과 기존 법령 원문 인용은 그대로 유지해.\n- 결과에 없는 사실은 지어내지 말고, 여전히 확인이 필요한 항목만 "확인할 점"에 남겨 줘.\n\n${blocks.join('\n\n')}`;
+    return again(id, prompt, ok);
   }
 
   // ---- 인용되거나 원문을 읽은 법령·자치법규·행정규칙·질의회신에 국가법령정보센터 원문 링크 자동 부여
@@ -311,5 +418,5 @@ ${form == '업무보고' ? '- 위에 적힌 절 순서 대신, 절은 "추진 �
   const bubble = () => { const w = [...run.values()].at(-1); if (!w) return null; const j = store.get('team', w.id), i = [...w.on][0]; return [w.step == 'review' ? w.who : w.step == 'parts' && i != null && j ? j.roles[i].who : (w.lead || 'claude'), w.step == 'review' ? '검토 중…' : w.step == 'law' ? '법령 도구 확인 중…' : w.step == 'parts' ? '맡은 부분 쓰는 중…' : '합치는 중…']; };
   store.on(name => { if (name == 'team') { M.show(); M.follow(); } });
   addEventListener('beforeunload', e => { if (run.size) e.preventDefault(); });
-  return { DEFAULT_REGION, WHO, ROLES, roles, setRoles: r => store.set('home', 'team', r), lead, run, errors, on: f => ears.push(f), all, last, lost, state, kind, formOf, give, again, can, full, lawUrl, lawSearchUrl, lawLinks, count, bubble, note, waiting, hear, tag, approve: (id, yes) => store.edit('team', id, { ok: yes ? Date.now() : 0 }), test: { solo, HOW, md, lawTools, inferCategory, extractCitedLaws } };
+  return { DEFAULT_REGION, WHO, ROLES, BATON_META, roles, setRoles: r => store.set('home', 'team', r), lead, run, errors, on: f => ears.push(f), all, last, lost, state, kind, formOf, give, again, batonOf, buildBatonBriefs, setBaton, applyBaton, can, full, lawUrl, lawSearchUrl, lawLinks, count, bubble, note, waiting, hear, tag, approve: (id, yes) => store.edit('team', id, { ok: yes ? Date.now() : 0 }), test: { solo, HOW, md, lawTools, inferCategory, extractCitedLaws, buildBatonBriefs } };
 })();

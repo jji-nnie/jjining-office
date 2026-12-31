@@ -47,7 +47,7 @@ window.facts = (() => {
   const OPENING = new Date(2027, 2, 20), dday = () => { const n = Math.round((OPENING - new Date().setHours(0, 0, 0, 0)) / DAY); return n < 0 ? '' : n ? 'D-' + n : 'D-DAY'; };
   // where each assistant lives. 버드 and 피클 have no web version yet, so an Android phone goes to the app's store page, which has the button that opens it
   const phone = /Android/i.test(navigator.userAgent), store = id => 'https://play.google.com/store/apps/details?id=' + id;
-  const HOMES = { claude: 'https://claude.ai/new', gemini: 'https://gemini.google.com/app', gpt: 'https://chatgpt.com/', bird: phone ? store('com.naver.nep') : 'https://ebird.ai/about/', pickle: phone ? store('com.pickle.client') : 'https://pickle.com/ko' };
+  const HOMES = { claude: 'https://claude.ai/new', gemini: 'https://gemini.google.com/app', gpt: 'https://chatgpt.com/', bird: phone ? store('com.naver.nep') : 'https://ebird.ai/about/', pickle: phone ? store('com.pickle.client') : 'https://pickle.com/ko', muse: 'https://muse.ai/' };
   const KIA = [['3/20~21', '키움', '홈'], ['3/23~25', 'NC', '홈'], ['3/26~28', '두산', '잠실'], ['3/30~4/1', 'SSG', '문학'], ['4/6~8', '삼성', '홈'], ['4/9~11', 'LG', '잠실'], ['5/4~6', 'NC', '창원']];
   return { HOOPS, BALLS, correct, recode, GAMES, SALES, SHOPS, PARKS, KIA, KIAGAMES, TICKETS, HOLIDAYS, HOMES, OPENING, dday, day, clock, opens, left };
 })();

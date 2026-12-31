@@ -583,11 +583,12 @@
         return el('div', { className: 'role' }, n, Object.assign(choose(G.WHO.map(w => [w, J.ready(w) ? M.NAME[w] : `${M.NAME[w]} (연결 전)`]), lockLaw ? 'claude' : x.who, `${x.part || i + 1 + '번째 부분'} 맡을 비서`, v => { x.who = v; save(); }), { disabled: lockLaw }), cross(`${x.part} 빼기`, () => { r.list.splice(i, 1); save(); }));
       });
       const p = el('input', { type: 'checkbox', checked: r.pickle }); p.onchange = () => { r.pickle = p.checked; save(); };
+      const mu = el('input', { type: 'checkbox', checked: r.muse }); mu.onchange = () => { r.muse = mu.checked; save(); };
       const rev = ['gpt', 'gemini', 'claude'].find(w => w != leadWho && J.ready(w));
       const roleGuide = M.hasTools?.() && J.ready('claude')
         ? '합치기는 클로드, 검토는 챗GPT가 해요. 이름에 "법"이나 "규정"이 있으면 꼭 클로드가 맡고, 시작하기 전에 법령 도구부터 확인해요. "사례"가 있고 클로드가 맡으면 웹을 찾아보고 써요.'
         : `지금은 ${M.NAME[leadWho]}가 하나로 합치고${rev ? `, ${M.NAME[rev]}가 빠진 점을 검토해요` : ''}. 연결 전인 비서가 맡은 부분은 ${M.NAME[leadWho]}가 이어받아 작성해요.`;
-      who.replaceChildren(...lines, el('div', { className: 'row wrap' }, Object.assign(btn('+ 부분 추가', () => { r.list.push({ part: '새 부분', who: leadWho }); save(); }), { disabled: r.list.length > 7 }), btn('처음 역할로', () => { G.setRoles({ list: G.ROLES.map(x => ({ ...x })), pickle: true }); })), el('label', { className: 'pk' }, p, el('span', { textContent: '피클에게 날짜 챙기기 맡기기 (노션으로)' })), small(roleGuide));
+      who.replaceChildren(...lines, el('div', { className: 'row wrap' }, Object.assign(btn('+ 부분 추가', () => { r.list.push({ part: '새 부분', who: leadWho }); save(); }), { disabled: r.list.length > 7 }), btn('처음 역할로', () => { G.setRoles({ list: G.ROLES.map(x => ({ ...x })), pickle: true, muse: true }); })), el('label', { className: 'pk' }, p, el('span', { textContent: '피클 바통 터치 (일정·연락 확인 / 노션 연동 시 자동 요청)' })), el('label', { className: 'pk' }, mu, el('span', { textContent: '뮤즈 바통 터치 (웹 최신 가격·견적·장소 조사)' })), small(roleGuide));
     };
     return why => {
       if (why == 'text') return; if (filling) return; const msg = aiNotice(); ext.hidden = !msg; ext.textContent = msg;
@@ -601,8 +602,77 @@
     const files = ['한글', 'PDF', '엑셀'].map(k => btn(k, async () => { const j = store.get('team', id); for (const x of files) x.disabled = true; told.textContent = k == '엑셀' ? '' : k + ' 파일을 만드는 중이에요…'; told.textContent = await P.save(k, G.full(j), j.text, G.formOf(j)); for (const x of files) x.disabled = false; })), told = small(), take = el('div', { className: 'take' }, el('b', { textContent: '파일로 받기' }), fbar, el('div', { className: 'row' }, ...files), told); told.role = 'status';
     const mine = el('ul'), steps = el('ul', { className: 'steps' }), info = el('p', { className: 'empty', role: 'status' }), halt = btn('멈추기', () => G.run.get(id)?.stop()), go = btn('이어서 하기', () => G.again(id), 'btn hot'), out = el('div'), stamp = el('p', { className: 'stamp', textContent: '승인' }), yes = btn('승인하기', () => G.approve(id, true), 'btn hot'), undo = btn('승인 취소', () => G.approve(id, false)), write = btn('노션에 적기', () => G.note(id)), dates = el('ul'), hand = el('div', { hidden: true }), use = btn('피클 의견을 결과에 넣기', () => guard(`피클이 적은 날짜와 준비할 일을 일정과 체크리스트에 넣어 줘. 피클의 의견 : ${store.get('team', id).dates}`, null, (x, ok) => G.again(id, x, ok)));
     if (S.fixing != id) { S.fixing = id; S.fix = ''; } const fix = area('team-fix', '고칠 점을 적어 주세요', 'fix'), back = btn('고쳐 달라고 하기', () => { const text = fix.value.trim(); if (!text) return fix.focus(); guard(text, fix, (x, ok) => { if (G.again(id, x, ok)) fix.value = S.fix = ''; }); }), form = el('div', { className: 'fix' }, fix, back), proof = proofBox(intoFix(fix, 'fix')), gone = btn('지우기', () => { const j = store.get('team', id); G.run.get(id)?.stop(); S.view = ''; remove('team', { id, ...j }, j.text); live.draw(); }), raw = el('div');
+
+    // ---- 피클 · 뮤즈 반자동 바통 터치 UI
+    const baton = el('section', { className: 'baton-box', hidden: true }), batonMsg = small(); batonMsg.role = 'status';
+    const batonAgents = {};
+    const syncApplyBtn = () => {
+      const pVal = batonAgents.pickle.res.value.trim(), mVal = batonAgents.muse.res.value.trim();
+      const j = store.get('team', id), free = !!G.last(j) && !G.run.get(id) && !j?.ok;
+      applyBatonBtn.disabled = !free || !G.can() || !store.can('team') || !(pVal || mVal);
+    };
+    const makeBatonCard = who => {
+      const meta = G.BATON_META[who], chk = el('input', { type: 'checkbox' }), card = el('div', { className: 'baton-card' });
+      const briefTa = el('textarea', { id: `baton-brief-${who}`, ariaLabel: `${meta.name} 실행 지시서`, placeholder: `${meta.name}에게 보낼 지시서를 적거나 자동 생성해 주세요.`, maxLength: 4000 });
+      const resTa = el('textarea', { id: `baton-res-${who}`, ariaLabel: `${meta.name} 결과 붙여넣기`, placeholder: `${meta.name}가 확인해 준 결과를 여기에 붙여넣어 주세요.`, maxLength: 10000 });
+      const bodyWrap = el('div'), note = small(); note.role = 'status';
+      chk.onchange = () => { G.setBaton(id, who, { on: chk.checked, brief: chk.checked ? briefTa.value : '' }); live.draw(); };
+      briefTa.onchange = () => G.setBaton(id, who, { brief: briefTa.value });
+      resTa.oninput = syncApplyBtn;
+      resTa.onchange = () => G.setBaton(id, who, { result: resTa.value });
+      const regen = btn('지시서 다시 만들기', () => {
+        const j = store.get('team', id); if (!j) return;
+        const fresh = G.buildBatonBriefs(j)[who];
+        briefTa.value = fresh; G.setBaton(id, who, { on: true, brief: fresh }); note.textContent = '초안 기준으로 지시서를 새로 만들었어요.';
+      });
+      const copyOpen = btn(`지시서 복사 + ${meta.name} 열기`, () => {
+        const text = briefTa.value.trim();
+        if (!text) { note.textContent = '보낼 지시서가 비어 있어요.'; return briefTa.focus(); }
+        guard(text, briefTa, async safeText => {
+          let copied = false;
+          try { await navigator.clipboard.writeText(safeText); copied = true; } catch {
+            try { briefTa.select(); copied = document.execCommand('copy'); } catch { /* ignore */ }
+          }
+          const url = window.facts?.HOMES?.[who];
+          if (url) window.open(url, '_blank', 'noopener,noreferrer');
+          note.textContent = copied ? `지시서를 복사하고 ${meta.name}를 열었어요.` : `${meta.name}를 열었어요. 위 지시서를 직접 복사해 붙여넣어 주세요.`;
+        });
+      }, 'btn hot wide');
+      const icon = who == 'pickle' ? el('img', { src: './pickle.png', alt: '' }) : el('span', { className: 'baton-ico', textContent: 'M', ariaHidden: 'true' });
+      bodyWrap.append(
+        el('label', { className: 'blbl', htmlFor: briefTa.id, textContent: `${meta.name} 지시서 (필요시 수정 가능)` }),
+        briefTa,
+        el('div', { className: 'row wrap', style: 'margin:0 0 6px' }, copyOpen, regen),
+        note,
+        el('label', { className: 'blbl', htmlFor: resTa.id, textContent: `${meta.name} 결과 붙여넣기` }),
+        resTa
+      );
+      card.append(
+        el('div', { className: 'baton-head' }, icon, el('div', {}, el('b', { textContent: `${meta.name} (${meta.role})` }), el('small', { textContent: meta.desc })), el('label', {}, chk, '사용')),
+        bodyWrap
+      );
+      batonAgents[who] = { card, chk, bodyWrap, brief: briefTa, res: resTa, copyOpen, regen, note };
+      return card;
+    };
+    const applyBatonBtn = btn('결과 반영해 최종 문서 완성', () => {
+      const pRes = batonAgents.pickle.res.value.trim(), mRes = batonAgents.muse.res.value.trim();
+      if (!pRes && !mRes) { batonMsg.textContent = '피클 또는 뮤즈 결과를 하나 이상 붙여넣어 주세요.'; return; }
+      const combined = [pRes, mRes].filter(Boolean).join('\n\n');
+      guard(combined, pRes ? batonAgents.pickle.res : batonAgents.muse.res, (_, ok) => {
+        if (G.applyBaton(id, { pickle: pRes, muse: mRes }, ok)) batonMsg.textContent = '피클·뮤즈 결과를 반영해 최종 문서를 작성하고 있어요…';
+      });
+    }, 'btn hot wide');
+    applyBatonBtn.id = 'baton-apply';
+    baton.append(
+      el('h3', { textContent: '바통 터치 협업 (피클 · 뮤즈)' }),
+      small('초안을 바탕으로 외부 에이전트에게 확인할 지시서를 자동 생성했어요. 지시서를 복사해 피클·뮤즈에 붙여넣고, 돌아온 결과를 아래에 넣어 최종 문서를 완성해 보세요.'),
+      el('div', { className: 'baton-cards' }, makeBatonCard('pickle'), makeBatonCard('muse')),
+      applyBatonBtn,
+      batonMsg
+    );
+
     const teamGuide = formGuide(G.formOf(store.get('team', id)));
-    box.append(btn('‹ 목록으로', () => { S.view = ''; live.draw(); }), mine, steps, info, el('div', { className: 'row wrap' }, halt, go), out, stamp, el('div', { className: 'row wrap' }, yes, undo, write), proof, take, ...(teamGuide ? [small(teamGuide)] : []), dates, hand, use, form, raw, el('div', { className: 'row wrap' }, gone)); let shown = '', older = '';
+    box.append(btn('‹ 목록으로', () => { S.view = ''; live.draw(); }), mine, steps, info, el('div', { className: 'row wrap' }, halt, go), out, stamp, el('div', { className: 'row wrap' }, yes, undo, write), proof, take, ...(teamGuide ? [small(teamGuide)] : []), dates, hand, use, baton, form, raw, el('div', { className: 'row wrap' }, gone)); let shown = '', older = '';
     return why => {
       const j = store.get('team', id), now = G.run.get(id); if (!j) return; const leadWho = now?.lead || j.lead || G.lead?.() || 'claude';
       if (why == 'text') { const n = Object.values(now?.text ?? {}).reduce((a, t) => a + t.length, 0); if (now && n) info.textContent = `${stepText(now.step, leadWho)} 지금까지 ${n.toLocaleString()}자`; return; }
@@ -621,6 +691,21 @@
       }
       stamp.hidden = undo.hidden = s != 'ok'; yes.hidden = s != 'report'; form.hidden = !free || s == 'ok'; proof.hidden = !free; if (free) proof.fill(l.text, G.formOf(j), s == 'report'); take.hidden = !free || !P.canSave(); if (!take.hidden) files[2].hidden = !P.hasTable(l.text); write.hidden = !free || j.noted == G.count(j) || M.S.notion != 'on' || M.isWriting(); for (const b of [yes, undo, gone, back, use]) b.disabled = !store.can('team'); back.disabled ||= !G.can(); use.disabled ||= !G.can();
       dates.replaceChildren(...(j.noted ? [el('li', { className: 'seen' }, small(link(M.urlOf(j), '노션에서 보기')))] : []), ...(j.dates ? [row('pickle', j.dates, '노션에 쓴 진짜 의견')] : j.asked && ended ? [row('pickle', '피클이 노션에서 날짜를 챙기면 여기에 저절로 떠요.', '')] : [])); handCard(hand, ended ? handsOfTeam(j) : []); use.hidden = !j.dates || !free || s == 'ok' || j.log.some(x => x.by == 'me' && x.text.includes(j.dates));
+      baton.hidden = !free || s == 'ok';
+      if (!baton.hidden) {
+        const bData = G.batonOf(j);
+        for (const w of ['pickle', 'muse']) {
+          const ui = batonAgents[w], d = bData[w];
+          ui.chk.checked = d.on;
+          ui.chk.disabled = !store.can('team');
+          ui.card.className = 'baton-card' + (d.on ? '' : ' off');
+          ui.bodyWrap.hidden = !d.on;
+          if (document.activeElement != ui.brief) ui.brief.value = d.brief;
+          if (document.activeElement != ui.res) ui.res.value = d.result;
+          ui.brief.disabled = ui.res.disabled = ui.copyOpen.disabled = ui.regen.disabled = !store.can('team');
+        }
+        syncApplyBtn();
+      }
       const old = JSON.stringify([j.got, j.review, j.log.length]); if (old != older) {
         older = old; const fixes = j.log.filter(x => x.by == 'me');
         const lawNode = x => { const label = typeof x == 'string' ? x : x.label; const url = typeof x == 'string' ? G.lawUrl?.(x) : x.url; return url ? link(url, label) : label; };
