@@ -61,13 +61,16 @@ window.meeting = (() => {
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.ok) {
         if (who == 'gpt' && data?.code == 'insufficient_quota') {
-          try { window.care?.save?.({ empty: Date.now() }); } catch { /* ignore */ }
+          try { window.care?.save?.({ empty: Date.now() }, 'gpt'); } catch { /* ignore */ }
+        } else if (who == 'claude' && data?.code == 'insufficient_credit') {
+          try { window.care?.save?.({ empty: Date.now() }, 'claude'); } catch { /* ignore */ }
         }
         if (res.status == 401) throw { told: '로그인이 필요해요. 비밀번호를 입력해 로그인한 뒤 다시 이용해 주세요.' };
         throw { code: data?.code || 'api_error', told: data?.error || `${me}의 답을 받지 못했어요. 잠시 뒤에 다시 시도해 주세요.` };
       }
       const text = String(data.text || '').trim();
       if (!text) throw { code: 'empty', told: `${me}가 답변을 만들지 못했어요. 다시 시도해 주세요.` };
+      try { window.care?.recordUsage?.(who, { model: data.model || S.models?.[who] || '', usage: data.usage || null }); } catch { /* ignore */ }
       return text + (data.truncated ? '\n(답이 길어서 여기까지만 왔어요.)' : '');
     } catch (e) {
       if (signal?.aborted) throw { code: 'cancelled', told: '멈췄어요.' };

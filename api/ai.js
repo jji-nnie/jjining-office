@@ -114,13 +114,21 @@ function buildGeminiPayload(body) {
 function extractGeminiText(data) {
   const cand = data?.candidates?.[0];
   const parts = cand?.content?.parts;
-  if (!Array.isArray(parts)) return { text: '', finishReason: cand?.finishReason || data?.promptFeedback?.blockReason || '' };
+  const um = data?.usageMetadata;
+  const usage = um && (Number.isFinite(um.promptTokenCount) || Number.isFinite(um.candidatesTokenCount) || Number.isFinite(um.totalTokenCount))
+    ? {
+        inputTokens: Number(um.promptTokenCount) || 0,
+        outputTokens: (Number(um.candidatesTokenCount) || 0) + (Number(um.thoughtsTokenCount) || 0),
+        totalTokens: Number(um.totalTokenCount) || ((Number(um.promptTokenCount) || 0) + (Number(um.candidatesTokenCount) || 0) + (Number(um.thoughtsTokenCount) || 0))
+      }
+    : null;
+  if (!Array.isArray(parts)) return { text: '', finishReason: cand?.finishReason || data?.promptFeedback?.blockReason || '', usage };
   const text = parts
     .filter(p => typeof p?.text === 'string' && !p.thought)
     .map(p => p.text)
     .join('')
     .trim();
-  return { text, finishReason: cand?.finishReason || '' };
+  return { text, finishReason: cand?.finishReason || '', usage };
 }
 
 function mapGeminiError(status, detail = '', model = '') {
@@ -197,7 +205,15 @@ function extractOpenAIText(data) {
   else if (Array.isArray(content)) {
     text = content.filter(p => typeof p?.text === 'string').map(p => p.text).join('').trim();
   }
-  return { text, finishReason: choice?.finish_reason || '' };
+  const u = data?.usage;
+  const usage = u && (Number.isFinite(u.prompt_tokens) || Number.isFinite(u.completion_tokens) || Number.isFinite(u.total_tokens))
+    ? {
+        inputTokens: Number(u.prompt_tokens) || 0,
+        outputTokens: Number(u.completion_tokens) || 0,
+        totalTokens: Number(u.total_tokens) || ((Number(u.prompt_tokens) || 0) + (Number(u.completion_tokens) || 0))
+      }
+    : null;
+  return { text, finishReason: choice?.finish_reason || '', usage };
 }
 
 function mapOpenAIError(status, errObj = {}, model = '') {
@@ -311,7 +327,15 @@ function extractAnthropicText(data) {
     .map(b => b.text)
     .join('')
     .trim();
-  return { text, stopReason: data?.stop_reason || '' };
+  const u = data?.usage;
+  const usage = u && (Number.isFinite(u.input_tokens) || Number.isFinite(u.output_tokens))
+    ? {
+        inputTokens: Number(u.input_tokens) || 0,
+        outputTokens: Number(u.output_tokens) || 0,
+        totalTokens: (Number(u.input_tokens) || 0) + (Number(u.output_tokens) || 0)
+      }
+    : null;
+  return { text, stopReason: data?.stop_reason || '', usage };
 }
 
 function mapAnthropicError(status, errObj = {}, model = '') {
@@ -455,7 +479,7 @@ module.exports = async (req, res) => {
         const mapped = mapGeminiError(upstream.status, detail, cfg.gemini.model);
         return sendJson(res, mapped.status, { ok: false, code: mapped.code, error: mapped.error });
       }
-      const { text, finishReason } = extractGeminiText(data);
+      const { text, finishReason, usage } = extractGeminiText(data);
       if (!text) {
         const blocked = finishReason === 'SAFETY' || finishReason === 'PROHIBITED_CONTENT';
         return sendJson(res, 422, {
@@ -471,7 +495,8 @@ module.exports = async (req, res) => {
         provider: 'gemini',
         model: cfg.gemini.model,
         text,
-        truncated: finishReason === 'MAX_TOKENS'
+        truncated: finishReason === 'MAX_TOKENS',
+        ...(usage ? { usage } : {})
       });
     } catch (e) {
       if (ctrl.signal.aborted || e?.name === 'AbortError') {
@@ -515,7 +540,7 @@ module.exports = async (req, res) => {
         const mapped = mapAnthropicError(upstream.status, data?.error || { message: rawText.slice(0, 200) }, cfg.claude.model);
         return sendJson(res, mapped.status, { ok: false, code: mapped.code, error: mapped.error });
       }
-      const { text, stopReason } = extractAnthropicText(data);
+      const { text, stopReason, usage } = extractAnthropicText(data);
       if (!text) {
         return sendJson(res, 422, {
           ok: false,
@@ -528,7 +553,8 @@ module.exports = async (req, res) => {
         provider: 'claude',
         model: cfg.claude.model,
         text,
-        truncated: stopReason === 'max_tokens'
+        truncated: stopReason === 'max_tokens',
+        ...(usage ? { usage } : {})
       });
     } catch (e) {
       if (ctrl.signal.aborted || e?.name === 'AbortError') {
@@ -572,7 +598,7 @@ module.exports = async (req, res) => {
       const mapped = mapOpenAIError(upstream.status, data?.error || { message: rawText.slice(0, 200) }, cfg.openai.model);
       return sendJson(res, mapped.status, { ok: false, code: mapped.code, error: mapped.error });
     }
-    const { text, finishReason } = extractOpenAIText(data);
+    const { text, finishReason, usage } = extractOpenAIText(data);
     if (!text) {
       return sendJson(res, 422, {
         ok: false,
@@ -585,7 +611,8 @@ module.exports = async (req, res) => {
       provider: 'openai',
       model: cfg.openai.model,
       text,
-      truncated: finishReason === 'length'
+      truncated: finishReason === 'length',
+      ...(usage ? { usage } : {})
     });
   } catch (e) {
     if (ctrl.signal.aborted || e?.name === 'AbortError') {

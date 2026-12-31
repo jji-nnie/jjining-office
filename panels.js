@@ -752,23 +752,188 @@
     };
   }
 
-  // ---- 인사 : prepaid money, sentences to carry, and a way to the skills
+  // ---- 인사 : 제미나이 · 챗GPT · 클로드 3개 비서 충전금·만료일·사용량 관리, 전달 카드, 내 스킬
   function careTab(box) {
-    const C = window.care, hand = el('div', { hidden: true }), card = el('div'), usd = el('input', { type: 'text', inputMode: 'decimal', id: 'bill-left', placeholder: '예 : 7.50', maxLength: 9, autocomplete: 'off' }), when = el('input', { type: 'date', id: 'bill-date', value: date(), max: date() }), put = el('input', { type: 'text', inputMode: 'decimal', id: 'bill-usd', placeholder: '예 : 10', maxLength: 9, autocomplete: 'off' }), low = el('input', { type: 'text', inputMode: 'decimal', id: 'bill-low', maxLength: 6, autocomplete: 'off' }), told = small(), lots = el('ul'), skills = btn('', () => open('skill'), 'btn wide'); told.role = 'status';
-    const num = i => { const n = parseFloat(i.value.replace(/[$,\s달러]/g, '')); return Number.isFinite(n) && n >= 0 && n < 1e5 ? Math.round(n * 100) / 100 : null; };
-    const ask = btn('저장', () => { const n = num(usd); if (n == null) { told.textContent = '남은 돈을 숫자로 적어 주세요.'; return usd.focus(); } if (C.save({ checks: [...C.bill().checks, { at: Date.now(), usd: n }].slice(-12) })) { usd.value = ''; told.textContent = '남은 돈을 적어 뒀어요.'; } }, 'btn hot'), add = btn('추가', () => { const n = num(put); if (!n) { told.textContent = '충전한 금액을 숫자로 적어 주세요.'; return put.focus(); } if (!/^\d{4}-\d\d-\d\d$/.test(when.value) || when.value > date()) { told.textContent = '충전한 날을 골라 주세요.'; return when.focus(); } if (C.save({ charges: [...C.bill().charges, { id: Date.now().toString(36), at: Date.now(), date: when.value, usd: n }] })) { put.value = ''; told.textContent = '충전한 돈을 적어 뒀어요. 남은 돈도 적어 두면 부족할 때 알려 줄 수 있어요.'; } }, 'btn hot');
-    low.onchange = () => { const n = num(low); if (n != null) C.save({ low: n }); live.draw(); };
-    box.append(hand, el('h3', { textContent: '챗GPT 충전금' }), card, told, el('div', { className: 'two' }, el('label', {}, '지금 남은 돈 (달러)', usd), ask), small('오피스는 진짜 잔액을 볼 수 없어요. ', link('https://platform.openai.com/settings/organization/billing/overview', 'OpenAI 결제 화면'), '에 보이는 숫자를 적어 주세요.'),
-      el('details', { className: 'mine', open: !C.bill().charges.length }, el('summary', { textContent: '충전 기록과 알림 기준' }), el('div', { className: 'two' }, el('label', {}, '충전한 날', when), el('label', {}, '금액 (달러)', put), add), lots, el('div', { className: 'two' }, el('label', {}, '이만큼 남으면 부족하다고 알리기 (달러)', low)), small('충전한 돈은 산 날부터 1년 뒤에 없어져요. 30일 전부터 AI 회의 버튼에 !로 표시해요. ', link('https://help.openai.com/en/articles/8264778', 'OpenAI 안내'))), el('h3', { textContent: '내 스킬' }), skills);
+    const C = window.care, hand = el('div', { hidden: true }), grid = el('div', { className: 'care-grid' }), head = el('h3'), freeWrap = el('label', { className: 'care-free', hidden: true }), freeChk = el('input', { type: 'checkbox' }), freeTxt = el('span', { textContent: '무료 한도 사용 중 (충전액 없음)' });
+    freeWrap.append(freeChk, freeTxt);
+    const card = el('div'), told = small(); told.role = 'status';
+    const usd = el('input', { type: 'text', inputMode: 'decimal', id: 'bill-left', placeholder: '예 : 7.50', maxLength: 9, autocomplete: 'off' });
+    const when = el('input', { type: 'date', id: 'bill-date', value: date(), max: date() });
+    const expIn = el('input', { type: 'date', id: 'bill-end', value: C.defaultEnd(date()) });
+    let expTouched = false;
+    when.onchange = () => { if (!expTouched && when.value) expIn.value = C.defaultEnd(when.value); };
+    expIn.onchange = () => { expTouched = true; };
+    const put = el('input', { type: 'text', inputMode: 'decimal', id: 'bill-usd', placeholder: '예 : 10', maxLength: 9, autocomplete: 'off' });
+    const low = el('input', { type: 'text', inputMode: 'decimal', id: 'bill-low', maxLength: 6, autocomplete: 'off' });
+    const billingNote = small(), lots = el('ul'), skills = btn('', () => open('skill'), 'btn wide');
+    const num = i => { const n = parseFloat(String(i.value).replace(/[$,\s달러]/g, '')); return Number.isFinite(n) && n >= 0 && n < 1e5 ? Math.round(n * 100) / 100 : null; };
+    S.careWho ??= 'gpt';
+    let editLotId = '';
+
+    const activeWho = () => C.PROVIDERS.includes(S.careWho) ? S.careWho : 'gpt';
+    const pickWho = w => { S.careWho = w; editLotId = ''; told.textContent = ''; live.draw(); };
+
+    freeChk.onchange = () => {
+      const w = activeWho();
+      if (C.save(w, { freeMode: freeChk.checked })) {
+        told.textContent = freeChk.checked ? '무료 한도 사용 중으로 표시했어요.' : '충전금 관리 모드로 전환했어요.';
+      }
+    };
+
+    const ask = btn('현재 잔액 직접 맞추기', () => {
+      const w = activeWho(), n = num(usd);
+      if (n == null) { told.textContent = '남은 돈을 숫자로 적어 주세요.'; return usd.focus(); }
+      const cur = C.bill(w);
+      const patch = { checks: [...cur.checks, { at: Date.now(), usd: n }].slice(-12), ...(w == 'gemini' ? { freeMode: false } : {}) };
+      if (C.save(w, patch)) { usd.value = ''; told.textContent = `${C.META[w].name} 현재 잔액을 $${n.toFixed(2)}로 맞췄어요.`; }
+    }, 'btn hot');
+
+    const add = btn('충전 추가', () => {
+      const w = activeWho(), n = num(put);
+      if (!n) { told.textContent = '충전한 금액을 숫자로 적어 주세요.'; return put.focus(); }
+      if (!/^\d{4}-\d\d-\d\d$/.test(when.value) || when.value > date()) { told.textContent = '충전한 날을 골라 주세요.'; return when.focus(); }
+      const endVal = /^\d{4}-\d\d-\d\d$/.test(expIn.value) ? expIn.value : C.defaultEnd(when.value);
+      const cur = C.bill(w);
+      const patch = {
+        charges: [...cur.charges, { id: Date.now().toString(36), at: Date.now(), date: when.value, end: endVal, usd: n }],
+        ...(w == 'gemini' ? { freeMode: false } : {})
+      };
+      if (C.save(w, patch)) {
+        put.value = ''; expTouched = false; expIn.value = C.defaultEnd(when.value || date());
+        told.textContent = `${C.META[w].name} 충전 기록($${n.toFixed(2)})을 저장했어요.`;
+      }
+    }, 'btn hot');
+
+    low.onchange = () => {
+      const w = activeWho(), n = num(low);
+      if (n != null) { C.save(w, { low: n }); told.textContent = `${C.META[w].name} 경고 기준액을 $${n.toFixed(2)}로 저장했어요.`; live.draw(); }
+    };
+
+    const details = el('details', { className: 'mine', open: true },
+      el('summary', { textContent: '충전액 · 충전일 · 만료일 · 경고 기준액 관리' }),
+      el('div', { className: 'two' }, el('label', {}, '충전액 (달러)', put), el('label', {}, '충전일', when), el('label', {}, '만료일 (기본 +1년)', expIn), add),
+      lots,
+      el('div', { className: 'two' }, el('label', {}, '경고 기준액 (달러 이하 시 알림)', low)),
+      small('만료일은 충전일 기준 +1년이 기본이며 직접 바꿀 수 있어요. 세 비서 중 하나라도 기준액 이하이거나 만료 30일 이내면 AI 회의 버튼에 !로 알려 줘요.')
+    );
+
+    box.append(
+      hand,
+      el('h3', { textContent: 'AI 비서 충전금 · 사용량' }),
+      grid,
+      head,
+      freeWrap,
+      card,
+      told,
+      el('div', { className: 'two' }, el('label', {}, '콘솔 실제 잔액 (달러)', usd), ask),
+      billingNote,
+      details,
+      el('h3', { textContent: '내 스킬' }),
+      skills
+    );
+
     return why => {
-      if (why == 'text') return; const m = C.money(), n = C.news(), can = store.can('home'), j = G.all().find(x => handsOfTeam(x).length), mt = M.latest(); handCard(hand, [...(mt && Date.now() - mt.at < 7 * 864e5 ? handsOf(mt) : []), ...handsOfTeam(j)]); for (const x of [usd, when, put, low, ask, add]) x.disabled = !can;
-      const next = m.lots.find(c => c.days >= 0); card.className = 'bill ' + (n?.kind ?? ''); card.replaceChildren(...(!can ? [el('p', { className: 'empty', textContent: waitText('home') })] : [...(n ? [el('b', { textContent: n.text })] : []), el('strong', { textContent: m.left == null ? '남은 돈 : 아직 몰라요' : `남은 돈 : ${m.sure ? '' : '약 '}$${m.left.toFixed(2)}` }), ...(m.at ? [small(`${at(m.at)}에 ${m.est ? '클로드가 답한 횟수와 OpenAI 가격표로 어림한 숫자' : '확인한 숫자'}${m.since ? `에서 그 뒤의 답 ${m.since}번을 어림해서 뺐어요.${m.known ? '' : ' 한 번에 0.001달러로 넉넉히 잡았어요.'}` : '예요.'}${m.est ? ' 진짜 잔액은 OpenAI 결제 화면에서 볼 수 있어요.' : ''}`)] : []), ...(m.more != null ? [small(`지금까지 쓴 만큼이면 약 ${m.more}번 더 답할 수 있어요.`)] : []), ...(next ? [small(`가장 먼저 끝나는 충전금 : $${next.usd}, ${date(next.end).replace(/-/g, '.')} (${next.days}일 남음)`)] : [])]));
-      if (document.activeElement != low) low.value = m.low; lots.replaceChildren(...m.lots.map(c => el('li', { className: 'todo' }, el('span', { textContent: `${c.date.replace(/-/g, '.')}에 $${c.usd}, ${c.days < 0 ? '기한이 지났어요' : date(c.end).replace(/-/g, '.') + '까지'}` }), cross(`${c.date} 충전 기록 지우기`, () => { const was = C.bill().charges; C.save({ charges: was.filter(x => x.id != c.id) }); say('충전 기록을 지웠어요.', '되돌리기', () => C.save({ charges: was })); }))));
+      if (why == 'text') return;
+      const can = store.can('home'), w = activeWho(), meta = C.META[w], m = C.money(w), n = C.newsOf(w);
+      const j = G.all().find(x => handsOfTeam(x).length), mt = M.latest();
+      handCard(hand, [...(mt && Date.now() - mt.at < 7 * 864e5 ? handsOf(mt) : []), ...handsOfTeam(j)]);
+      for (const x of [usd, when, expIn, put, low, ask, add, freeChk]) x.disabled = !can;
+
+      // 3-provider summary cards
+      grid.replaceChildren(...C.PROVIDERS.map(k => {
+        const km = C.money(k), kn = C.newsOf(k);
+        const val = km.freeActive ? '무료 한도' : km.left != null ? `${km.sure ? '' : '약 '}$${km.left.toFixed(2)}` : '미등록';
+        const sub = kn ? kn.short.replace(C.META[k].name + ' ', '') : (km.usageCalls ? `호출 ${km.usageCalls}회` : (k == 'gemini' && km.freeActive ? '충전액 없음' : `기준 $${km.low}`));
+        const c = el('button', { type: 'button', className: 'care-card' + (kn ? ' ' + kn.kind : ''), onclick: () => pickWho(k) },
+          el('b', { textContent: C.META[k].name }),
+          el('span', { textContent: val }),
+          el('small', { textContent: sub })
+        );
+        c.ariaPressed = String(k == w);
+        return c;
+      }));
+
+      head.textContent = `${meta.name} 충전금 · 사용량`;
+      freeWrap.hidden = !meta.freeSupport;
+      freeChk.checked = !!m.freeMode;
+
+      const next = m.lots.find(c => c.days >= 0);
+      card.className = 'bill ' + (n?.kind ?? '');
+      const lines = [];
+      if (!can) {
+        lines.push(el('p', { className: 'empty', textContent: waitText('home') }));
+      } else {
+        if (n) lines.push(el('b', { textContent: n.text }));
+        if (m.freeActive) {
+          lines.push(el('strong', { textContent: '무료 한도 사용 중' }));
+          lines.push(small('충전액 없음 · 무료 한도로 쓰는 중이라 잔액 부족 경고를 띄우지 않아요. 유료 충전금을 쓰기 시작하면 위 체크를 끄거나 충전액을 추가해 주세요.'));
+        } else {
+          lines.push(el('strong', { textContent: m.left == null ? '추정 잔액 : 아직 몰라요' : `추정 잔액 : ${m.sure ? '' : '약 '}$${m.left.toFixed(2)}` }));
+          if (m.at) {
+            const baseLabel = m.fromCharges ? '충전 기록 합계' : `${at(m.at)}에 맞춘 잔액`;
+            const dedLabel = m.since
+              ? `에서 이후 ${m.since}회 사용${m.sinceTokens ? ` (${m.sinceTokens.toLocaleString()}토큰)` : ''} 추정치 약 $${m.sinceSpent.toFixed(4)}를 뺐어요.`
+              : ' 기준이에요.';
+            lines.push(small(baseLabel + dedLabel));
+          }
+          if (m.more != null) lines.push(small(`현재 추세면 약 ${m.more.toLocaleString()}번 더 답할 수 있어요.`));
+          if (next) lines.push(small(`가장 먼저 끝나는 충전금 : $${next.usd.toFixed(2)}, ${next.endStr.replace(/-/g, '.')} (${next.days}일 남음)`));
+        }
+        if (m.usageCalls > 0) {
+          lines.push(small(`누적 API 기록 : ${m.usageCalls}회${m.totalTokens ? `, 총 ${m.totalTokens.toLocaleString()}토큰` : ''} (참고 추정 $${m.spentUsd.toFixed(4)})`));
+        }
+      }
+      card.replaceChildren(...lines);
+
+      billingNote.replaceChildren('실제 잔액은 ', link(meta.billingUrl, meta.billingLabel), '에서 확인하고 언제든 직접 맞출 수 있어요.');
+      if (document.activeElement != low) low.value = m.low;
+
+      lots.replaceChildren(...m.lots.map(c => {
+        if (editLotId == c.id) {
+          const eUsd = el('input', { type: 'text', inputMode: 'decimal', value: String(c.usd), ariaLabel: '충전액' });
+          const eDate = el('input', { type: 'date', value: c.date, ariaLabel: '충전일' });
+          const eEnd = el('input', { type: 'date', value: c.endStr, ariaLabel: '만료일' });
+          const saveEdit = btn('저장', () => {
+            const nv = num(eUsd);
+            if (!nv) { told.textContent = '충전액을 숫자로 적어 주세요.'; return eUsd.focus(); }
+            if (!/^\d{4}-\d\d-\d\d$/.test(eDate.value)) { told.textContent = '충전일을 확인해 주세요.'; return eDate.focus(); }
+            const ne = /^\d{4}-\d\d-\d\d$/.test(eEnd.value) ? eEnd.value : C.defaultEnd(eDate.value);
+            const cur = C.bill(w).charges.map(x => x.id == c.id ? { ...x, usd: nv, date: eDate.value, end: ne } : x);
+            if (C.save(w, { charges: cur })) { editLotId = ''; told.textContent = '충전 기록을 고쳤어요.'; }
+          }, 'btn hot');
+          return el('li', { className: 'care-lot' },
+            el('div', { className: 'two' }, el('label', {}, '충전액($)', eUsd), el('label', {}, '충전일', eDate), el('label', {}, '만료일', eEnd)),
+            el('div', { className: 'row wrap', style: 'margin:0' }, saveEdit, btn('취소', () => { editLotId = ''; live.draw(); }))
+          );
+        }
+        const editBtn = btn('수정', () => { editLotId = c.id; live.draw(); });
+        editBtn.disabled = !can;
+        const delBtn = cross(`${c.date} 충전 기록 지우기`, () => {
+          const was = C.bill(w).charges;
+          C.save(w, { charges: was.filter(x => x.id != c.id) });
+          say('충전 기록을 지웠어요.', '되돌리기', () => C.save(w, { charges: was }));
+        });
+        delBtn.disabled = !can;
+        return el('li', { className: 'care-lot' },
+          el('div', { className: 'care-lot-top' },
+            el('span', { textContent: `${c.date.replace(/-/g, '.')} · $${c.usd.toFixed(2)} · ${c.days < 0 ? '기한 만료' : `${c.endStr.replace(/-/g, '.')}까지 (D-${c.days})`}` }),
+            editBtn,
+            delBtn
+          )
+        );
+      }));
+
       skills.textContent = `내 스킬 ${store.all('skills').length}개 보기, 붙여넣어 정리하기`;
     };
   }
-  // 챗GPT said there is no money left : remember when, until a new number or a new charge is written
-  const dry = () => { const fresh = [M.S.error, M.S.note, ...J.errors.values(), ...G.errors.values()].filter(t => /충전한 돈|선불 충전금이 부족/.test(t ?? '') && !heardDry.has(t)); fresh.forEach(t => heardDry.add(t)); if (fresh.length && store.can('home')) window.care.save({ empty: Date.now() }); }, heardDry = new Set(); for (const x of [M, J, G]) x.on(why => { if (why != 'text') dry(); });
+  // 챗GPT / 클로드 잔액 소진 오류 감지 시 즉시 empty 타임스탬프 기록
+  const dry = () => {
+    const msgs = [M.S.error, M.S.note, ...J.errors.values(), ...G.errors.values()].filter(t => t && !heardDry.has(t));
+    for (const t of msgs) {
+      if (/충전한 돈|선불 충전금이 부족/.test(t)) { heardDry.add(t); if (store.can('home')) window.care.save('gpt', { empty: Date.now() }); }
+      else if (/클로드 API 잔액이 부족/.test(t)) { heardDry.add(t); if (store.can('home')) window.care.save('claude', { empty: Date.now() }); }
+    }
+  }, heardDry = new Set(); for (const x of [M, J, G]) x.on(why => { if (why != 'text') dry(); });
 
   // ---- 올해의 숫자판 : leave that is left, hours of 상시학습, and the courses the law asks for. One document a year (home/year-2026), so a new year starts empty and the old one stays
   // Every number is typed by 찌닝. What is reached becomes a fruit on the goal tree, once : the goal has a fixed id, and it goes again when the number falls back
