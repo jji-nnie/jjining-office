@@ -1728,12 +1728,71 @@
           el('b', { textContent: item.title.slice(0, 80) }),
           el('small', { textContent: snippet(item.body || item.title, terms[0]) })))));
       };
+    }],
+    guide: ['사용 설명서', [], box => {
+      const infoCard = el('div', { className: 'gcard' });
+      const dlFile = async (url, filename, mime) => {
+        try {
+          const res = await fetch(url, { cache: 'no-cache' });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const text = await res.text();
+          const blob = new Blob([text], { type: mime });
+          const href = URL.createObjectURL(blob);
+          const a = Object.assign(document.createElement('a'), { href, download: filename });
+          document.body.append(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(href), 1500);
+          say(`'${filename}' 파일을 내려받았어요.`);
+        } catch {
+          say('설명서 파일을 불러오지 못했어요. 인터넷 연결이나 새로고침을 확인해 주세요.');
+        }
+      };
+      const openGuide = Object.assign(link('./public/guide.html', '새 탭에서 설명서 보기'), { className: 'btn hot wide go', style: 'margin:0 0 8px' });
+      const printBtn = btn('인쇄 / PDF 저장', () => {
+        const w = window.open('./public/guide.html?print=1', '_blank');
+        if (!w) location.href = './public/guide.html?print=1';
+      });
+      const mdBtn = btn('Markdown (.md) 내려받기', () => {
+        const ver = appMeta.version || 'latest';
+        dlFile('./public/USER_GUIDE.md', `찌닝오피스-사용설명서-${ver}.md`, 'text/markdown;charset=utf-8');
+      });
+      const htmlBtn = btn('HTML (.html) 내려받기', () => {
+        const ver = appMeta.version || 'latest';
+        dlFile('./public/guide.html', `찌닝오피스-사용설명서-${ver}.html`, 'text/html;charset=utf-8');
+      });
+      const btnRow = el('div', { className: 'row wrap', style: 'margin-top:0' }, printBtn, mdBtn, htmlBtn);
+      const toc = el('div', { className: 'gcard', style: 'margin-top:12px' },
+        el('h4', { textContent: '설명서에 담긴 내용' }),
+        el('ul', {},
+          ...[
+            '1. 버전 정보 및 최근 변경 이력 (배포 시 자동 현행화)',
+            '2. 접속·1인 비밀번호 로그인·비밀번호 변경·PWA 설치·기기 간 동기화',
+            '3. 1층 업무 (할 일·반복 일정, 통합 검색, 이전 기록 더보기, 복무·연가 원장, 초과근무 다건·계산 기준, 맡긴 일·서식·보내기 전 확인, 내 스킬, 메모, 일정·타이머)',
+            '4. 2층 자기개발 (공부 시간, 독서, 목표 나무, AI챔피언 블루, 언어, 바레·러닝) 및 취미생활 (야구·농구)',
+            '5. AI 회의·인사·함께 만들기 (Gemini·ChatGPT·Claude 연결·크레딧 관리, 피클·뮤즈 바통 터치, 3종 공문서 서식, 경기도 법령 원문 링크)',
+            '6. 보안 기능 (민감정보 자동 감지·마스킹, 보내기 전 2단계 확인, 백업 시 내 정보 제외)',
+            '7. 전체 백업·복원 및 자주 묻는 질문 / 문제 해결'
+          ].map(t => el('li', { style: 'padding:5px 0;font-size:14px', textContent: t }))
+        )
+      );
+      box.append(infoCard, openGuide, btnRow, toc, small('오프라인에서도 열람할 수 있게 서비스워커 캐시에 함께 저장돼요. 인쇄 창에서 "PDF로 저장"을 고르면 깔끔한 PDF 문서로 보관할 수 있어요.'));
+      const draw = () => {
+        const v = appMeta.version || 'v2027-16';
+        const c = appMeta.cacheName || `jjining-office-${v}`;
+        const u = appMeta.updatedAtKst || '최신 배포 기준';
+        infoCard.replaceChildren(
+          el('h4', {}, '찌닝 오피스 사용 설명서 ', el('span', { className: 'gbadge', textContent: v })),
+          el('p', { style: 'font-size:14px', textContent: `현재 앱 캐시: ${c}\n최종 수정일: ${u}` })
+        );
+      };
+      draw();
+      loadAppMeta().then(() => { if (S.tab == 'guide') draw(); });
+      return draw;
     }]
   };
   const icon = r => `<svg viewBox="0 0 13 13" aria-hidden="true">${r.map(([x, y, w, h, c]) => `<path fill="${c}" d="M${x} ${y}h${w}v${h}h-${w}z"/>`).join('')}</svg>`, K = '#5c1c42';
   const ROOMS = {
     find: ['통합 검색', '#ffd9e8', ['search']],
-    set: ['설정', '#ffd9e8', ['backup']], // opened by the button under the picture
+    set: ['설정', '#ffd9e8', ['backup', 'guide']], // opened by the buttons under the picture
     clock: ['일정', '#a8dcff', ['plan', 'timer']], // opened by the two clocks in the picture, so it has no button of its own
     work: ['업무', '#ffb3cf', ['todo', 'jobs', 'skill', 'memo'], icon([[1, 1, 11, 8, K], [2, 2, 9, 6, '#a8e2ff'], [3, 3, 5, 1, '#fff'], [3, 5, 7, 1, '#fff'], [5, 9, 3, 2, K], [3, 11, 7, 1, K]])],
     meet: ['AI 회의', '#d0c6ff', ['meet', 'team', 'log', 'care'], icon([[1, 1, 11, 8, K], [2, 2, 9, 6, '#fff'], [4, 9, 2, 2, K], [3, 4, 1, 2, '#ff8a4c'], [6, 4, 1, 2, '#25b48c'], [9, 4, 1, 2, '#4c9bff']])],
@@ -1833,7 +1892,30 @@
   for (const [k, [name, color, tabs, svg]] of Object.entries(ROOMS)) if (svg) { const b = el('button', { type: 'button', id: 'go-' + k, innerHTML: svg }); b.append(name); b.style.setProperty('--b', color); b.onclick = () => window.office?.visit(tabs[0]) ?? open(tabs[0]); $('nav').append(b); }
   // money that runs out is told by a small mark on the AI 회의 button, not by a sign in the picture
   const alarm = () => { const n = window.care.news(), b = $('go-meet'); if (!b) return; let e = b.querySelector('.badge'); if (!n) return e?.remove(); if (!e) b.append(e = el('span', { className: 'badge', textContent: '!' })); e.ariaLabel = e.title = n.text; }; alarm(); store.on(n => { if (['home', 'meetings', 'jobs', 'team', 'status'].includes(n)) alarm(); }); setInterval(alarm, 6e5);
+  let appMeta = { version: 'v2027-16', cacheName: 'jjining-office-v2027-16', updatedAtKst: '' }, appMetaLoaded = false;
+  function applyAppVer() {
+    const badge = $('app-ver');
+    if (badge && appMeta.version) badge.textContent = appMeta.version;
+  }
+  async function loadAppMeta() {
+    if (appMetaLoaded) return appMeta;
+    try {
+      const res = await fetch('./version.json', { cache: 'no-cache' });
+      if (res.ok) {
+        const d = await res.json();
+        if (d && typeof d == 'object') {
+          appMeta = { ...appMeta, ...d };
+          appMetaLoaded = true;
+          applyAppVer();
+        }
+      }
+    } catch {}
+    return appMeta;
+  }
   $('keep').onclick = () => open('backup');
+  const guideBtn = $('guide-open');
+  if (guideBtn) guideBtn.onclick = () => open('guide');
+  loadAppMeta();
   const qForm = $('quick-search'), qInput = $('quick-q');
   if (qForm && qInput) {
     qForm.onsubmit = e => { e.preventDefault(); S.q = qInput.value.trim(); S.sCat = 'all'; open('search'); };

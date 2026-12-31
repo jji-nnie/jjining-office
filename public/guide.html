@@ -1,0 +1,556 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>찌닝 오피스 사용 설명서</title>
+  <meta name="theme-color" content="#d92a67">
+  <link rel="icon" href="../icon.svg" type="image/svg+xml">
+  <style>
+    @font-face{font-family:'Paperlogy';src:url('../fonts/Paperlogy-4Regular.ttf') format('truetype');font-weight:400;font-style:normal;font-display:swap}
+    @font-face{font-family:'Paperlogy';src:url('../fonts/Paperlogy-5Medium.ttf') format('truetype');font-weight:500;font-style:normal;font-display:swap}
+    @font-face{font-family:'Paperlogy';src:url('../fonts/Paperlogy-7Bold.ttf') format('truetype');font-weight:700;font-style:normal;font-display:swap}
+    :root{
+      --ink:#3d1b2c;
+      --muted:#7d445d;
+      --line:#5c1c42;
+      --hot:#d92a67;
+      --soft:#ffe3ec;
+      --card:#ffffff;
+      --tint:#fff8fb;
+      --accent:#fff3c4;
+      --mint:#e8fbf2;
+    }
+    *{box-sizing:border-box;word-break:keep-all;overflow-wrap:anywhere}
+    html{scroll-behavior:smooth}
+    body{
+      margin:0;
+      background:var(--soft);
+      color:var(--ink);
+      font:15.5px/1.72 'Paperlogy','Apple SD Gothic Neo','Malgun Gothic',sans-serif;
+    }
+    a{color:#b01c52;text-underline-offset:3px}
+    code{
+      font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+      font-size:.88em;
+      background:#fdebf2;
+      color:#7a1440;
+      padding:1px 5px;
+      border:1px solid #efb8cd;
+      border-radius:3px;
+    }
+
+    /* 상단 도구 모음 */
+    .topbar{
+      position:sticky;
+      top:0;
+      z-index:20;
+      background:#fff;
+      border-bottom:3px solid var(--line);
+      padding:10px 14px;
+    }
+    .topbar-inner{
+      max-width:920px;
+      margin:0 auto;
+      display:flex;
+      flex-wrap:wrap;
+      align-items:center;
+      justify-content:space-between;
+      gap:8px 12px;
+    }
+    .brand{
+      display:flex;
+      align-items:center;
+      gap:8px;
+      font-weight:700;
+      font-size:17px;
+      color:var(--line);
+    }
+    .ver-badge{
+      display:inline-block;
+      padding:1px 8px;
+      background:var(--hot);
+      color:#fff;
+      border:2px solid var(--line);
+      font-size:12px;
+      font-weight:700;
+    }
+    .actions{
+      display:flex;
+      flex-wrap:wrap;
+      gap:6px;
+    }
+    .btn{
+      display:inline-flex;
+      align-items:center;
+      justify-content:center;
+      min-height:38px;
+      padding:5px 12px;
+      background:#fff;
+      color:var(--ink);
+      border:2.5px solid var(--line);
+      font:inherit;
+      font-size:13.5px;
+      font-weight:700;
+      text-decoration:none;
+      cursor:pointer;
+    }
+    .btn:hover{background:#fff3f8}
+    .btn.hot{background:var(--hot);color:#fff}
+    .btn.hot:hover{background:#c12059}
+
+    /* 본문 레이아웃 */
+    main{
+      max-width:920px;
+      margin:18px auto 48px;
+      padding:0 14px;
+    }
+    .hero{
+      background:var(--card);
+      border:3px solid var(--line);
+      box-shadow:0 0 0 4px #ff86b2;
+      padding:20px 22px;
+      margin-bottom:18px;
+    }
+    .hero h1{
+      margin:0 0 6px;
+      font-size:26px;
+      line-height:1.3;
+      color:var(--line);
+    }
+    .hero p{margin:0 0 12px;color:var(--muted);font-size:14.5px}
+    .meta-row{
+      display:flex;
+      flex-wrap:wrap;
+      gap:8px;
+      margin-top:8px;
+    }
+    .meta-pill{
+      display:inline-flex;
+      align-items:center;
+      gap:5px;
+      padding:4px 10px;
+      background:var(--tint);
+      border:2px solid var(--line);
+      font-size:13px;
+    }
+
+    /* 목차 */
+    .toc{
+      background:var(--card);
+      border:3px solid var(--line);
+      padding:14px 18px;
+      margin-bottom:18px;
+    }
+    .toc h2{margin:0 0 8px;font-size:16px;color:var(--line)}
+    .toc ol{
+      margin:0;
+      padding-left:20px;
+      display:grid;
+      grid-template-columns:repeat(auto-fit,minmax(230px,1fr));
+      gap:4px 18px;
+    }
+    .toc a{text-decoration:none;font-weight:500}
+    .toc a:hover{text-decoration:underline}
+
+    /* 섹션 카드 */
+    section.card{
+      background:var(--card);
+      border:3px solid var(--line);
+      padding:20px 22px;
+      margin-bottom:16px;
+    }
+    section.card h2{
+      margin:0 0 12px;
+      padding-bottom:8px;
+      border-bottom:2.5px dashed #eab3c9;
+      font-size:20px;
+      color:var(--line);
+    }
+    section.card h3{
+      margin:18px 0 6px;
+      font-size:16.5px;
+      color:#8f1847;
+    }
+    section.card h3:first-of-type{margin-top:6px}
+    section.card p{margin:6px 0}
+    section.card ul,section.card ol{margin:6px 0 10px;padding-left:20px}
+    section.card li{margin:4px 0}
+
+    .callout{
+      margin:12px 0;
+      padding:11px 14px;
+      background:var(--accent);
+      border:2px solid var(--line);
+      font-size:14.5px;
+    }
+    .callout.mint{background:var(--mint)}
+
+    .table-wrap{overflow-x:auto;margin:10px 0}
+    table{
+      width:100%;
+      border-collapse:collapse;
+      font-size:14px;
+      background:#fff;
+    }
+    th,td{
+      border:1.5px solid #d59cb4;
+      padding:7px 10px;
+      text-align:left;
+      vertical-align:top;
+    }
+    th{background:#ffe8f1;color:var(--line);font-weight:700;white-space:nowrap}
+    .changelog-table td:first-child,.changelog-table td:nth-child(2){white-space:nowrap}
+
+    .faq dt{
+      font-weight:700;
+      color:var(--line);
+      margin-top:12px;
+    }
+    .faq dd{
+      margin:4px 0 0 0;
+      padding-left:12px;
+      border-left:3px solid #f0a4c2;
+    }
+
+    footer{
+      text-align:center;
+      font-size:13px;
+      color:var(--muted);
+      margin-top:20px;
+    }
+
+    @media (max-width:600px){
+      .hero,.toc,section.card{padding:15px 14px}
+      .hero h1{font-size:22px}
+      section.card h2{font-size:18px}
+      .btn{font-size:12.5px;padding:4px 9px;min-height:36px}
+    }
+
+    /* 인쇄 / PDF 저장(Ctrl+P) 전용 스타일 */
+    @page{size:A4;margin:14mm 12mm}
+    @media print{
+      body{background:#fff;color:#111;font-size:10.5pt;line-height:1.55}
+      .no-print{display:none!important}
+      main{max-width:none;margin:0;padding:0}
+      .hero,.toc,section.card{
+        box-shadow:none;
+        border:1px solid #888;
+        padding:12px 14px;
+        margin-bottom:10px;
+      }
+      section.card{break-inside:avoid-page}
+      h2,h3{break-after:avoid-page;page-break-after:avoid}
+      tr{break-inside:avoid;page-break-inside:avoid}
+      a{color:#111;text-decoration:none}
+      code{background:#f3f3f3;border-color:#ccc;color:#111}
+      .callout{background:#f9f9f9;border-color:#888}
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar no-print">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span>찌닝 오피스 사용 설명서</span>
+        <span class="ver-badge"><!-- GUIDE_VER_START -->
+v2027-16
+<!-- GUIDE_VER_END --></span>
+      </div>
+      <div class="actions">
+        <button type="button" class="btn hot" id="btn-print">인쇄 / PDF 저장 (Ctrl+P)</button>
+        <a class="btn" href="./USER_GUIDE.md" download="찌닝오피스-사용설명서.md" id="btn-dl-md">Markdown (.md)</a>
+        <button type="button" class="btn" id="btn-dl-html">HTML (.html)</button>
+        <a class="btn" href="../index.html">오피스로 돌아가기</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <div class="hero">
+      <h1>찌닝 오피스 사용 설명서</h1>
+      <p>실제 배포 중인 <code>jji-nnie/jjining-office</code> 최신 코드를 기준으로 정리한 공식 안내서입니다. PC·모바일 웹과 PWA 앱에서 동일하게 사용할 수 있으며, <code>Ctrl+P</code>로 깔끔한 PDF로 저장할 수 있습니다.</p>
+      <div class="meta-row">
+<!-- GUIDE_META_START -->
+        <span class="meta-pill">버전 <strong>v2027-16</strong></span>
+        <span class="meta-pill">캐시 <code>jjining-office-v2027-16</code></span>
+        <span class="meta-pill">최종 수정일 <strong>2027-01-01 04:30 KST</strong></span>
+<!-- GUIDE_META_END -->
+      </div>
+    </div>
+
+    <nav class="toc" aria-label="목차">
+      <h2>목차</h2>
+      <ol>
+        <li><a href="#sec-1">버전 정보 및 최근 변경 이력</a></li>
+        <li><a href="#sec-2">접속·로그인·PWA 설치·동기화</a></li>
+        <li><a href="#sec-3">1층 업무 공간 전체 기능</a></li>
+        <li><a href="#sec-4">2층 자기개발 &amp; 취미생활 공간</a></li>
+        <li><a href="#sec-5">AI 회의·인사·함께 만들기</a></li>
+        <li><a href="#sec-6">보안 기능 (민감정보 가드)</a></li>
+        <li><a href="#sec-7">데이터 백업·복원 및 FAQ</a></li>
+      </ol>
+    </nav>
+
+    <section class="card" id="sec-1">
+      <h2>1. 버전 정보 및 최근 변경 이력 (Changelog)</h2>
+      <p>앱 버전은 서비스워커(<code>sw.js</code>) 캐시 버전과 연동되며, 배포 시 <code>npm run guide:sync</code> 스크립트를 통해 최신 커밋 15건과 최종 수정일(KST)이 자동 갱신됩니다.</p>
+      <div class="table-wrap">
+<!-- GUIDE_CHANGELOG_START -->
+        <table class="changelog-table">
+          <thead><tr><th>커밋</th><th>날짜</th><th>변경 내용</th></tr></thead>
+          <tbody>
+          <tr><td><code>e3db638</code></td><td>2026-12-31</td><td>Add semi-automated Pickle &amp; Muse baton-touch collaboration to team workflow</td></tr>
+          <tr><td><code>f02fede</code></td><td>2026-12-31</td><td>Extend care credit &amp; token usage tracking to Gemini, OpenAI, and Claude</td></tr>
+          <tr><td><code>7cc5db0</code></td><td>2026-12-31</td><td>Add Anthropic Claude to /api/ai proxy, connect 3 AIs, and refine registered form notices</td></tr>
+          <tr><td><code>551e8d5</code></td><td>2026-12-31</td><td>Add authenticated /api/ai proxy for Gemini &amp; OpenAI and connect frontend</td></tr>
+          <tr><td><code>2fe012e</code></td><td>2026-12-31</td><td>Add Paperlogy 9 fonts, 3 official form templates (report/press/draft), font switcher, and bump cache v2027-11</td></tr>
+          <tr><td><code>cce7741</code></td><td>2026-12-30</td><td>Replace office facade decor, curved wood AI conference table, and lush apple goal tree with high-detail mockup pixel assets (cache v2027-10)</td></tr>
+          <tr><td><code>503aae2</code></td><td>2026-12-30</td><td>Add lovely facade decor, 3D AI conference table, lush goal tree, and bump cache v2027-9</td></tr>
+          <tr><td><code>c53c968</code></td><td>2026-12-30</td><td>Fix self-dev panel tabs full-width equal layout and mobile scroll, bump cache v2027-8</td></tr>
+          <tr><td><code>e145138</code></td><td>2026-12-30</td><td>Remove Onnara auto-filled people inputs from 보내기 전 확인 and bump cache v2027-7</td></tr>
+          <tr><td><code>bc0713d</code></td><td>2026-12-30</td><td>Remove unused 상시학습/법정의무교육 UI from study and goal tabs and bump SW cache</td></tr>
+          <tr><td><code>f9b7c63</code></td><td>2026-12-30</td><td>Restore Claude overBox UI/UX while keeping main overtime calculation and multi-entry support</td></tr>
+          <tr><td><code>bce0474</code></td><td>2026-12-30</td><td>Fix weekday overtime regular-hours exclusion and apply 4-file room/care patch</td></tr>
+          <tr><td><code>8e4746c</code></td><td>2026-12-30</td><td>Merge missing Claude 2026-12-30 features (sheet-photo, overtime flex/midnight, shield SECRET/NOT, 2027 KBO/KBL/holidays, 6-form docs)</td></tr>
+          <tr><td><code>1594374</code></td><td>2026-12-30</td><td>Migrate sync backend to same-domain Vercel API + Postgres with password auth</td></tr>
+          <tr><td><code>418dc69</code></td><td>2026-12-30</td><td>Upgrade 찌닝 오피스: Vercel+Supabase+PWA, unified search, uncapped history, leave ledger, multi-entry overtime, Gyeonggi-do law links, security guard</td></tr>
+          </tbody>
+        </table>
+<!-- GUIDE_CHANGELOG_END -->
+      </div>
+    </section>
+
+    <section class="card" id="sec-2">
+      <h2>2. 접속·로그인·PWA 설치·기기 간 동기화</h2>
+
+      <h3>2.1 접속 및 1인 비밀번호 로그인</h3>
+      <ul>
+        <li>배포 주소(<a href="https://jjining-office.vercel.app" target="_blank" rel="noopener">https://jjining-office.vercel.app</a>)에 접속하면 1인 전용 비밀번호 입력 화면이 열립니다.</li>
+        <li>서버리스 API(<code>/api/auth</code>)가 Vercel 환경변수 <code>APP_PASSWORD</code>를 검증한 뒤 <strong>HttpOnly · Secure · SameSite=Lax</strong> 서명 쿠키(<code>jjining_session</code>, 180일 유지 및 자동 갱신)를 발급합니다.</li>
+        <li>5분 이내 로그인 시도를 15회 이상 연속 실패하면 잠시 입력이 제한되며, 미인증 상태에서는 <code>/api/docs</code>와 <code>/api/ai</code>가 모두 <code>401</code>로 차단됩니다.</li>
+      </ul>
+
+      <h3>2.2 비밀번호 변경 방법</h3>
+      <ol>
+        <li>Vercel 대시보드에서 프로젝트의 <strong>Settings → Environment Variables</strong>로 이동합니다.</li>
+        <li><code>APP_PASSWORD</code> 값을 새 비밀번호로 수정해 저장합니다. (세션 서명 키 <code>APP_SESSION_SECRET</code>을 함께 설정하는 것을 권장합니다.)</li>
+        <li><strong>Deployments</strong> 탭에서 최신 배포를 <strong>Redeploy</strong>합니다.</li>
+        <li>재배포 직후 기존 로그인 쿠키는 자동으로 무효화되며, PC·모바일에서 새 비밀번호로 다시 입장할 수 있습니다.</li>
+      </ol>
+
+      <h3>2.3 기기 간 실시간 동기화</h3>
+      <ul>
+        <li>Vercel에 연결된 Postgres(<code>DATABASE_URL</code>, Neon Postgres 등)에 데이터가 저장되며, 최초 실행 시 <code>office_docs</code> 테이블이 자동 생성됩니다.</li>
+        <li>브라우저는 외부 DB 주소에 직접 연결하지 않고 같은 도메인의 <code>/api/docs</code>만 호출합니다.</li>
+        <li>저장 즉시 DB에 반영되며, 화면을 열어 둔 동안 <strong>15초 간격 자동 폴링</strong>과 탭 포커스 복귀 시 <strong>2초 디바운스 자동 동기화</strong>가 동작합니다. 상단 바의 <strong>동기화</strong>·<strong>로그아웃</strong> 버튼도 지원합니다.</li>
+        <li><code>DATABASE_URL</code>이 없는 로컬 개발 환경에서는 오류 없이 브라우저 <code>localStorage</code>(<code>jjining-office-local-v1</code>) 모드로 자동 전환됩니다.</li>
+      </ul>
+
+      <h3>2.4 PWA 설치 및 오프라인 열람</h3>
+      <ul>
+        <li><strong>Android Chrome</strong>: 우측 상단 메뉴(⋮) → <strong>앱 설치</strong> 또는 <strong>홈 화면에 추가</strong></li>
+        <li><strong>iOS Safari</strong>: 하단 공유 버튼 → <strong>홈 화면에 추가</strong></li>
+        <li><strong>PC Chrome / Edge</strong>: 주소창 오른쪽 설치 아이콘 클릭</li>
+        <li>서비스워커(<code>sw.js</code>)가 앱 화면과 사용 설명서(<code>guide.html</code>, <code>USER_GUIDE.md</code>)를 캐시하므로 오프라인에서도 설명서를 확인할 수 있습니다.</li>
+      </ul>
+    </section>
+
+    <section class="card" id="sec-3">
+      <h2>3. 1층 업무 공간 전체 기능</h2>
+      <p>오피스 그림의 하트가 뜬 사물을 누르거나 하단 <strong>업무</strong> 버튼을 눌러 열 수 있습니다. <code>1층</code>·<code>2층</code> 표지를 누르면 해당 층만 2배로 확대됩니다.</p>
+
+      <h3>3.1 상단 통합 검색 및 이전 기록 더보기</h3>
+      <ul>
+        <li><strong>통합 검색</strong>: <strong>할 일 · 메모 · 회의록 · 맡긴 일 · 함께 만들기</strong>의 제목과 본문을 다중 키워드(AND)로 한 번에 찾습니다. 카테고리 칩 필터와 서버 추가 검색을 지원하며, 결과를 클릭하면 해당 항목으로 이동해 강조 표시합니다.</li>
+        <li><strong>이전 기록 더보기</strong>: <strong>회의록 · 맡긴 일 · 함께 만들기</strong>는 최신 50건씩 빠르게 불러오고, 하단 <strong>이전 기록 더보기</strong> 버튼으로 기존 200건 제한 없이 과거 기록을 계속 조회할 수 있습니다.</li>
+      </ul>
+
+      <h3>3.2 할 일 · 반복 일정 (업무 &gt; 할 일)</h3>
+      <ul>
+        <li><strong>업무 / 개인</strong> 필터로 나눠 관리하며, 삭제 후 실수했을 때는 하단 토스트의 <strong>되돌리기</strong>로 복구할 수 있습니다.</li>
+        <li>반복 주기: <code>안 함</code>, <code>매일</code>, <code>매주</code>(요일), <code>매월</code>(일), <strong>분기별</strong>, <strong>반기별</strong>, <strong>매년</strong>(월·일). 완료한 회차를 기억해 다음 주기가 오면 자동으로 다시 열립니다.</li>
+      </ul>
+
+      <h3>3.3 복무·연가 원장 (할 일 탭 상단)</h3>
+      <ul>
+        <li><strong>지방공무원 복무규정 제7조의2 제6항</strong> 기준(<strong>1일 = 8시간</strong>)으로 환산·집계합니다.</li>
+        <li><strong>연가 차감</strong>: <code>연가</code>, <code>반일연가</code>, <code>외출</code>, <code>조퇴</code>, <code>지각</code></li>
+        <li><strong>별도 이력(연가 미차감)</strong>: <code>병가</code>, <code>공가</code>, <code>특별휴가</code>, <code>대체휴무</code></li>
+        <li>연간 부여 일수·연가저축·이월 일수를 기록할 수 있으며, 연가를 모두 쓰면 2층 <strong>목표 나무</strong>에 열매가 자동으로 달립니다.</li>
+      </ul>
+
+      <h3>3.4 초과근무 다건 입력 및 계산 기준 (할 일 탭 상단)</h3>
+      <div class="callout">
+        <strong>계산 기준 (지방공무원 수당 등에 관한 규정 제15조, 2026-10-01 시행 반영)</strong><br>
+        • 1일 4시간 상한 없음 · <strong>월 57시간 한도</strong> (상단 요약 막대 목표 기본 40시간)<br>
+        • <strong>평일</strong>: 정규근무 시간(기본 <code>09:00~18:00</code> 또는 기록별 <code>work</code>·유연근무 <code>flex</code>)과 겹치는 구간을 제외하고, 조기출근(1시간 이상 인정) + 퇴근 후 시간을 합산한 뒤 <strong>하루 총합에서 1시간 공제</strong><br>
+        • <strong>토요일·일요일·공휴일</strong>: 정규근무 제외 없이 휴게분만 빼고 전체 인정 (2027년 공휴일·대체공휴일 내장)<br>
+        • <strong>새벽 익일 처리</strong>: 종료 시각이 <code>05:00</code> 이전이면 다음 날 새벽으로 자동 계산
+      </div>
+      <ul>
+        <li><strong>하루 다건 입력</strong>: 같은 날짜에 여러 건 추가·수정·삭제를 지원합니다.</li>
+        <li><strong>여러 줄 일괄 입력</strong>: 여러 날의 근무 시간 텍스트를 붙여넣어 한꺼번에 등록할 수 있습니다.</li>
+        <li><strong>근무표 사진 인식</strong>: 근무표 사진을 올리면 브라우저 안에서 민감 영역을 분홍색으로 가린 이미지로 다시 그린 뒤 멀티모달 AI로 시간을 읽어 입력창에 자동으로 채웁니다.</li>
+      </ul>
+
+      <h3>3.5 맡긴 일 · 공문서 서식 · 보내기 전 확인 (업무 &gt; 맡긴 일)</h3>
+      <ul>
+        <li>클로드·제미나이·챗GPT 중 원하는 비서에게 문서를 맡기고 완료 시 토스트 및 <code>업무</code> 버튼 배지로 알림을 받습니다.</li>
+        <li><strong>6종 서식</strong>: <code>글</code>, <code>표</code>, <code>업무보고</code>, <code>기안문·협조전</code>, <code>민원 답변</code>, <code>보도자료</code></li>
+        <li><strong>표준 서식 &amp; 서체</strong>: 업무보고(<code>□→○→-→*/※</code>, 참고사항 <code>≪</code> 박스, 표 양식), 보도자료(헤드라인·리드문·본문·문의처), 기안문·협조전(온나라 결재선 제외 본문 중심) 3종 서식을 지원하며 커스텀 <code>.hwpx</code> 파일 교체도 가능합니다. 미리보기·PDF·한글 출력 시 <strong>Paperlogy(1Thin~9Black)</strong>와 <strong>경기천년제목/바탕</strong> 서체를 전환할 수 있습니다.</li>
+        <li><strong>출력 &amp; 표기 점검</strong>: 한글(<code>.hwpx</code>), PDF, 엑셀(<code>.xlsx</code>, <code>SUM</code> 수식 자동 보정) 내려받기와 받기 전 <strong>공문서 표기 점검기</strong>(날짜·요일, 시간·금액, <code>붙임</code>/<code>끝.</code>, 행정 순화어 및 출처 링크)를 제공합니다.</li>
+        <li><strong>보내기 전 확인</strong>: 접기 영역에서 '밖으로 보내면 안 되는 말'을 등록해 전송 전 자동 점검합니다. (목록은 이 기기의 브라우저 <code>localStorage</code>에만 저장)</li>
+      </ul>
+
+      <h3>3.6 내 스킬 · 메모 · 일정 &amp; 타이머</h3>
+      <ul>
+        <li><strong>내 스킬 (업무 &gt; 내 스킬)</strong>: 자주 쓰는 지침 카드를 저장·검색·수정하고 <code>SKILL.md</code>·목록 붙여넣기로 일괄 파싱 및 중복 정리를 할 수 있습니다.</li>
+        <li><strong>메모 (업무 &gt; 메모)</strong>: 입력 중 자동 임시저장을 지원하며, 저장된 메모를 <strong>할 일 · 일정 · 맡긴 일</strong>로 바로 넘길 수 있습니다.</li>
+        <li><strong>일정 · 타이머 (1층 시계 클릭)</strong>: <code>일정</code> 달력(나/상대/함께/예매 구분, 경기 예매 자동 연동)과 10/25/50분 <code>타이머</code>(종료 시 공부 시간 자동 연결)를 제공합니다.</li>
+      </ul>
+    </section>
+
+    <section class="card" id="sec-4">
+      <h2>4. 2층 자기개발 &amp; 취미생활 공간</h2>
+
+      <h3>4.1 자기개발 (6개 탭)</h3>
+      <ul>
+        <li><strong>공부 시간</strong>: <code>+10</code> · <code>+30</code> · <code>+60</code> · <code>-10분</code> 빠른 기록과 주간 막대 그래프를 제공합니다.</li>
+        <li><strong>독서</strong>: 책 제목·전체 쪽수를 등록하고 <code>+10쪽</code> 버튼 또는 직접 입력으로 진행률을 추적합니다.</li>
+        <li><strong>목표 나무</strong>: <strong>기본 · AI챔피언 · 영어·중국어 · 바레·러닝</strong> 4개 분류의 목표를 관리하며, 달성할 때마다 픽셀 목표 나무에 분류별 열매가 달립니다.</li>
+        <li><strong>AI챔피언</strong>: AI챔피언 블루 6단계 로드맵(선수과목 1·2, 이러닝, 3일 집중수업, 셀프스터디, 수행평가 75점 이상), 매월 <code>databus.kr</code> 모집 공지 확인 배너, 개인 프로젝트 카드를 관리합니다.</li>
+        <li><strong>언어</strong>: 영어·중국어 일일 3종 루틴(단어·듣기·말하기) 체크, 7일 연속 달성 시 목표 나무 자동 열매, 주간 밸런스 막대, 한 줄 표현장을 지원합니다.</li>
+        <li><strong>운동</strong>: <strong>바레</strong>(등록 전 학원 비교 ↔ 등록 후 출석 도장판·만료 D-day)와 <strong>러닝</strong>(월간 목표 km 달성 시 자동 열매, 날짜별 기록)을 관리합니다.</li>
+      </ul>
+
+      <h3>4.2 취미생활 (2개 탭)</h3>
+      <ul>
+        <li><strong>야구</strong>: 2027 KIA 타이거즈 정규시즌 일정(8/29까지), 개막 D-day(2층 벽면 전광판 연동), 10개 구단 예매처 및 티켓 오픈 규칙을 제공합니다.</li>
+        <li><strong>농구</strong>: 2026-27 안양 정관장 일정·스코어, 블랙/일반 티켓 오픈 D-day 알림, 10개 구단 티켓링크 바로가기, 경기 일정·스코어 수정을 지원합니다.</li>
+      </ul>
+    </section>
+
+    <section class="card" id="sec-5">
+      <h2>5. AI 회의 · 인사 · 함께 만들기</h2>
+
+      <h3>5.1 AI 비서 API 키 연결 (<code>/api/ai</code>)</h3>
+      <p>API 키는 Vercel 서버 환경변수에서만 읽으며 브라우저로 절대 노출되지 않습니다. 필요한 비서의 키만 등록하고 Redeploy하면 즉시 활성화됩니다.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>AI 비서</th><th>필수 환경변수</th><th>선택 모델 환경변수</th><th>기본 모델</th></tr></thead>
+          <tbody>
+            <tr><td><strong>제미나이 (Gemini)</strong></td><td><code>GEMINI_API_KEY</code></td><td><code>GEMINI_MODEL</code></td><td><code>gemini-2.5-flash</code></td></tr>
+            <tr><td><strong>챗GPT (OpenAI)</strong></td><td><code>OPENAI_API_KEY</code></td><td><code>OPENAI_MODEL</code></td><td><code>gpt-4o-mini</code></td></tr>
+            <tr><td><strong>클로드 (Anthropic)</strong></td><td><code>ANTHROPIC_API_KEY</code></td><td><code>ANTHROPIC_MODEL</code></td><td><code>claude-sonnet-5-6</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>5.2 회의 &amp; 회의록</h3>
+      <ul>
+        <li><strong>회의</strong>: 클로드·제미나이·챗GPT의 참여/쉬기를 토글하고 1·2·3·5바퀴 다자 토론을 진행합니다. 완료 후 <strong>회의 정리하기</strong>로 요약을 생성할 수 있습니다.</li>
+        <li><strong>회의록</strong>: 과거 회의 열람, 주제·내 발언 수정, 삭제 및 <strong>이전 기록 더보기</strong>를 지원합니다.</li>
+      </ul>
+
+      <h3>5.3 함께 만들기 · 경기도 법령 링크 · 피클/뮤즈 바통 터치</h3>
+      <ul>
+        <li><strong>협업 작성</strong>: 역할별 독립 초안 → 합치기 → 교차 검토 → 최종본 완성 흐름으로 문서를 작성합니다. 등록된 서식이 있는 유형(업무보고·보도자료·기안문·협조전)은 <em>"등록된 서식 기준으로 작성해요."</em>로 안내합니다.</li>
+        <li><strong>경기도 법령 &amp; 원문 링크</strong>: 조례·자치법규·행정규칙·질의회신 근거와 국가법령정보센터(<code>law.go.kr</code>) 원문 링크를 함께 제공합니다.</li>
+        <li><strong>피클 · 뮤즈 반자동 바통 터치 카드</strong>:
+          <ol>
+            <li>AI 초안이 완성되면 문서 주제에 맞춰 <strong>피클(일정·연락)</strong>과 <strong>뮤즈(웹 조사·비교)</strong>용 짧은 실행 지시서가 자동 생성됩니다. (필요한 쪽만 체크·수정 가능)</li>
+            <li><strong>지시서 복사 + 앱/사이트 열기</strong>를 누르면 <code>shield.js</code> 보안 가드를 통과한 뒤 지시서를 복사하고 해당 사이트를 엽니다.</li>
+            <li>외부에서 받은 결과를 <strong>피클 결과 붙여넣기</strong> / <strong>뮤즈 결과 붙여넣기</strong> 칸에 넣고 <strong>결과 반영해 최종 문서 완성</strong>을 누르면 연결된 AI가 최종 보고서·기안문에 자연스럽게 통합합니다.</li>
+          </ol>
+        </li>
+      </ul>
+
+      <h3>5.4 인사 — 3개 AI 크레딧·만료일·사용량 관리 (AI 회의 &gt; 인사)</h3>
+      <ul>
+        <li><strong>제미나이 · 챗GPT · 클로드</strong> 3개 카드를 전환하며 각각 충전액($), 충전일, 만료일(기본 +1년, 수정 가능), 추정 잔액($), 경고 기준액($)을 관리합니다.</li>
+        <li><code>/api/ai</code>가 반환하는 실제 토큰 사용량(<code>usage</code>)을 기준으로 모델별 추정 비용이 잔액에서 자동 차감되며, <strong>현재 잔액 직접 맞추기</strong>로 콘솔 실제 잔액과 언제든 동기화할 수 있습니다.</li>
+        <li>제미나이는 <strong>무료 한도 사용 중</strong> 옵션으로 충전액 없이도 깔끔하게 관리할 수 있습니다.</li>
+        <li>세 비서 중 하나라도 경고 기준액 이하, 잔액 소진, 또는 만료 30일 이내이면 하단 <strong>AI 회의</strong> 버튼에 <code>!</code> 알림 배지가 켜집니다.</li>
+      </ul>
+    </section>
+
+    <section class="card" id="sec-6">
+      <h2>6. 보안 기능 (민감정보 가드)</h2>
+      <div class="callout mint">
+        AI 비서나 외부 앱으로 글을 보낼 때마다 <code>shield.js</code>가 자동으로 검사합니다.
+      </div>
+      <ul>
+        <li><strong>자동 감지·마스킹</strong> (전각 숫자 <code>０-９</code>·전각 <code>＠</code> 정규화 포함): 주민등록번호, 사업자등록번호, 이메일, 전화번호, 계좌번호, 도로명·지번 주소, 보안 문구(<code>비공개</code>, <code>대외비</code>, <code>내부결재</code>), 사용자가 <strong>보내기 전 확인</strong>에 입력한 내부 금지어.</li>
+        <li><strong>완전 차단 금지어 (<code>SECRET</code>)</strong>: <code>대외비</code>, <code>극비</code>, <code>기밀</code>, <code>비밀문서</code>, <code>보안문서</code>, <code>비공개문서</code>, <code>인사기록</code>, <code>징계</code>, <code>감찰</code>이 포함되면 전송을 즉시 차단합니다. (일상어 오탐 예외: <code>연극비</code>, <code>공기밀도</code>, <code>특징계산</code>, <code>상징계</code>, <code>대외비용</code>, <code>극비용</code>)</li>
+        <li><strong>보내기 전 2단계 확인</strong>: 민감정보 발견 시 <strong>자동 마스킹해서 보내기</strong>가 기본 권장되며, 원문 전송이 필요하면 2단계 확인 체크박스를 직접 체크해야 <strong>그대로 보내기</strong>가 열립니다.</li>
+        <li><strong>백업 시 내 정보 제외</strong>: 전체 백업 시 <em>"이 기기의 가림 목록(내 정보) 제외하고 백업"</em> 체크박스로 내부 금지어 목록을 백업 파일에서 제외할 수 있습니다.</li>
+      </ul>
+    </section>
+
+    <section class="card" id="sec-7">
+      <h2>7. 데이터 백업·복원 및 자주 묻는 질문</h2>
+
+      <h3>7.1 전체 백업 및 복원 (<code>전체 백업</code> 버튼)</h3>
+      <ul>
+        <li>할 일, 복무·연가 원장(<code>leaves</code>), 초과근무, 메모, 일정, 자기개발, 취미, AI 회의록, 맡긴 일, 함께 만들기, 인사 충전금까지 모든 데이터를 JSON 파일 하나로 내려받습니다.</li>
+        <li>복원 시 <strong>스키마 검증(<code>SHAPE</code>/<code>HOME</code>)</strong>과 추가·변경·동일 건수 미리보기를 거치며, 백업 파일에 없는 기존 항목은 지우지 않고 보존합니다.</li>
+        <li>복원 중 중단되거나 오류가 발생해도 중단 플래그(<code>office-restore</code>)와 <strong>자동 롤백</strong>으로 기존 데이터를 안전하게 지킵니다.</li>
+      </ul>
+
+      <h3>7.2 자주 묻는 질문 / 문제 해결</h3>
+      <dl class="faq">
+        <dt>Q. 새 버전이 배포됐는데 폰·PC에 바로 반영되지 않아요.</dt>
+        <dd><code>sw.js</code>는 Network-First로 최신 파일을 받아옵니다. 이미 열려 있던 PWA 앱을 한 번 완전히 닫았다 다시 열거나 브라우저에서 새로고침(PC는 <code>Ctrl+Shift+R</code>)하면 즉시 새 버전으로 갱신됩니다.</dd>
+
+        <dt>Q. 비밀번호를 입력했는데 계속 실패하거나 잠겨요.</dt>
+        <dd>Vercel 환경변수 <code>APP_PASSWORD</code>의 오타·공백을 확인해 주세요. 5분 내 15회 이상 연속 실패 시 일시 제한되므로 잠시 뒤 다시 시도해 주세요.</dd>
+
+        <dt>Q. AI 비서가 "아직 연결 전이에요" 또는 429 한도 초과라고 나와요.</dt>
+        <dd>Vercel에 해당 AI의 API 키(<code>GEMINI_API_KEY</code>, <code>OPENAI_API_KEY</code>, <code>ANTHROPIC_API_KEY</code>)를 등록한 뒤 <strong>Redeploy</strong>했는지 확인하세요. 429 오류는 해당 AI 콘솔의 무료 한도나 충전 잔액 부족으로 발생합니다.</dd>
+
+        <dt>Q. 인터넷이 끊겼을 때도 설명서나 화면을 볼 수 있나요?</dt>
+        <dd>한 번 방문했거나 PWA로 설치된 기기에서는 오프라인에서도 앱 셸과 사용 설명서를 열람할 수 있습니다. 서버 DB 동기화와 AI 비서 호출은 인터넷 연결 후 동작합니다.</dd>
+      </dl>
+    </section>
+
+    <footer>
+      찌닝 오피스 공식 사용 설명서 · <a href="./USER_GUIDE.md">Markdown 원본 보기</a> · <a href="../index.html">오피스 열기</a>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      const printBtn = document.getElementById('btn-print');
+      if (printBtn) printBtn.addEventListener('click', () => window.print());
+
+      const htmlBtn = document.getElementById('btn-dl-html');
+      if (htmlBtn) {
+        htmlBtn.addEventListener('click', () => {
+          const ver = (document.querySelector('.ver-badge')?.textContent || '').trim();
+          const name = ver ? `찌닝오피스-사용설명서-${ver}.html` : '찌닝오피스-사용설명서.html';
+          const blob = new Blob(['<!DOCTYPE html>\n' + document.documentElement.outerHTML], { type: 'text/html;charset=utf-8' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = name;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        });
+      }
+
+      const mdBtn = document.getElementById('btn-dl-md');
+      if (mdBtn) {
+        const ver = (document.querySelector('.ver-badge')?.textContent || '').trim();
+        if (ver) mdBtn.download = `찌닝오피스-사용설명서-${ver}.md`;
+      }
+
+      if (new URLSearchParams(location.search).get('print') === '1') {
+        window.addEventListener('load', () => setTimeout(() => window.print(), 250));
+      }
+    })();
+  </script>
+</body>
+</html>

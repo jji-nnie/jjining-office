@@ -1,9 +1,12 @@
 // 찌닝 오피스 PWA 서비스워커 : 업데이트 캐시 안전 처리 (HTML/JS/CSS Network-First, API/인증 캐시 제외)
-const CACHE_NAME = 'jjining-office-v2027-15';
+const CACHE_NAME = 'jjining-office-v2027-16';
 const APP_SHELL = [
   './',
   './index.html',
   './manifest.json',
+  './version.json',
+  './public/guide.html',
+  './public/USER_GUIDE.md',
   './icon.svg',
   './decor.png',
   './data.js',
@@ -47,7 +50,7 @@ self.addEventListener('fetch', event => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/')) return;
 
-  const isDocOrCode = req.mode === 'navigate' || /\.(?:html|js|css|json)$/i.test(url.pathname) || url.pathname === '/';
+  const isDocOrCode = req.mode === 'navigate' || /\.(?:html|js|css|json|md)$/i.test(url.pathname) || url.pathname === '/';
 
   if (isDocOrCode) {
     // Network-First: 배포 업데이트 시 항상 최신 버전을 먼저 받고, 오프라인일 때만 캐시 폴백
