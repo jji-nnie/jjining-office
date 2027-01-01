@@ -64,6 +64,7 @@ function formatKstNow() {
 function toFriendlyKorean(subject) {
   const s = String(subject || '').trim();
   const rules = [
+    [/gemini.*silent|error.*bubble|제미나이.*발언/i, 'AI 회의에서 제미나이가 최신 모델로 안정적으로 발언하고, 비서 호출 오류 시 해당 말풍선에 짧은 안내가 바로 뜨도록 고쳤어요.'],
     [/illustrated user manual|사용자 매뉴얼/i, '그림과 흐름도로 따라 할 수 있는 처음 방문자용 사용자 매뉴얼을 새로 단장했어요.'],
     [/user guide|guide:sync/i, '오피스 안에서 바로 보고 내려받을 수 있는 사용 설명서 버튼을 추가했어요.'],
     [/pickle.*muse|baton/i, 'AI 회의 [함께 만들기]에서 피클·뮤즈 지시서를 바로 복사하고 결과를 합칠 수 있게 되었어요.'],

@@ -9,7 +9,8 @@ const {
   sendJson
 } = require('./_lib/auth');
 
-const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const GEMINI_FALLBACK_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-2.5-flash-lite'];
 const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
 const DEFAULT_ANTHROPIC_MODEL = 'claude-sonnet-5-6';
 const ANTHROPIC_API_VERSION = '2023-06-01';
@@ -17,9 +18,14 @@ const ALLOWED_MIME = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/web
 const MAX_BODY_BYTES = 8 * 1024 * 1024; // 8MB (마스킹된 근무표 PNG 포함)
 const UPSTREAM_TIMEOUT_MS = 55000;
 
+function normalizeModelId(raw, fallback) {
+  const cleaned = String(raw || '').trim().replace(/^models\//i, '');
+  return cleaned || fallback;
+}
+
 function getProviderConfigs() {
   const geminiKey = String(process.env.GEMINI_API_KEY || '').trim();
-  const geminiModel = String(process.env.GEMINI_MODEL || '').trim() || DEFAULT_GEMINI_MODEL;
+  const geminiModel = normalizeModelId(process.env.GEMINI_MODEL, DEFAULT_GEMINI_MODEL);
   const openaiKey = String(process.env.OPENAI_API_KEY || '').trim();
   const openaiModel = String(process.env.OPENAI_MODEL || '').trim() || DEFAULT_OPENAI_MODEL;
   const anthropicKey = String(process.env.ANTHROPIC_API_KEY || '').trim();
@@ -112,8 +118,7 @@ function buildGeminiPayload(body) {
 }
 
 function extractGeminiText(data) {
-  const cand = data?.candidates?.[0];
-  const parts = cand?.content?.parts;
+  const cands = Array.isArray(data?.candidates) ? data.candidates : [];
   const um = data?.usageMetadata;
   const usage = um && (Number.isFinite(um.promptTokenCount) || Number.isFinite(um.candidatesTokenCount) || Number.isFinite(um.totalTokenCount))
     ? {
@@ -122,30 +127,45 @@ function extractGeminiText(data) {
         totalTokens: Number(um.totalTokenCount) || ((Number(um.promptTokenCount) || 0) + (Number(um.candidatesTokenCount) || 0) + (Number(um.thoughtsTokenCount) || 0))
       }
     : null;
-  if (!Array.isArray(parts)) return { text: '', finishReason: cand?.finishReason || data?.promptFeedback?.blockReason || '', usage };
-  const text = parts
-    .filter(p => typeof p?.text === 'string' && !p.thought)
-    .map(p => p.text)
-    .join('')
-    .trim();
-  return { text, finishReason: cand?.finishReason || '', usage };
+  for (const cand of cands) {
+    const parts = cand?.content?.parts;
+    if (!Array.isArray(parts)) continue;
+    const text = parts
+      .filter(p => typeof p?.text === 'string' && !p.thought)
+      .map(p => p.text)
+      .join('')
+      .trim();
+    if (text) return { text, finishReason: cand?.finishReason || '', usage };
+  }
+  const first = cands[0];
+  return {
+    text: '',
+    finishReason: first?.finishReason || data?.promptFeedback?.blockReason || '',
+    usage
+  };
 }
 
-function mapGeminiError(status, detail = '', model = '') {
-  const msg = String(detail || '');
+function mapGeminiError(status, errObj = null, rawText = '', model = '') {
+  const detailParts = [
+    errObj?.message,
+    errObj?.status,
+    Array.isArray(errObj?.details) ? JSON.stringify(errObj.details) : '',
+    rawText ? String(rawText).slice(0, 300) : ''
+  ].filter(Boolean);
+  const msg = detailParts.join(' ');
   if (status === 429 || /RESOURCE_EXHAUSTED|quota|rate limit/i.test(msg)) {
-    return { status: 429, code: 'rate_limited', error: '제미나이 무료 사용 한도가 잠시 찼어요. 잠시 뒤에 다시 시도해 주세요.' };
+    return { status: 429, code: 'rate_limited', error: '제미나이 무료 사용 한도가 잠시 찼어요. 잠시 뒤에 다시 시도해 주세요. (429)' };
   }
-  if (status === 401 || status === 403 || /API_KEY_INVALID|PERMISSION_DENIED/i.test(msg)) {
-    return { status: 502, code: 'invalid_key', error: '제미나이 API 키가 올바르지 않거나 권한이 없어요. Vercel 환경변수(GEMINI_API_KEY)를 확인해 주세요.' };
+  if (/API_KEY_INVALID|API key not valid|API key expired|PERMISSION_DENIED/i.test(msg) || status === 401 || status === 403) {
+    return { status: 502, code: 'invalid_key', error: `제미나이 API 키가 올바르지 않거나 권한이 없어요. Vercel 환경변수(GEMINI_API_KEY)를 확인해 주세요. (${status})` };
   }
-  if (status === 404 || /NOT_FOUND|is not found for API version/i.test(msg)) {
-    return { status: 502, code: 'model_not_found', error: `제미나이 모델(${model})을 찾을 수 없어요. Vercel 환경변수 GEMINI_MODEL 설정을 확인해 주세요.` };
+  if (status === 404 || /NOT_FOUND|is not found for API version|not supported for generateContent|deprecated|retired|no longer available/i.test(msg)) {
+    return { status: 502, code: 'model_not_found', error: `제미나이 모델(${model})을 찾을 수 없어요. Vercel 환경변수 GEMINI_MODEL 설정을 확인해 주세요. (${status})` };
   }
   if (status === 400) {
-    return { status: 400, code: 'bad_request', error: '요청 내용을 제미나이가 처리하지 못했어요. 글이나 사진을 다시 확인해 주세요.' };
+    return { status: 400, code: 'bad_request', error: '요청 내용을 제미나이가 처리하지 못했어요. 글이나 사진을 다시 확인해 주세요. (400)' };
   }
-  return { status: 502, code: 'upstream_error', error: '제미나이 서버에서 일시적인 오류가 발생했어요. 잠시 뒤에 다시 시도해 주세요.' };
+  return { status: 502, code: 'upstream_error', error: `제미나이 서버에서 일시적인 오류가 발생했어요. 잠시 뒤에 다시 시도해 주세요. (${status})` };
 }
 
 // ---- OpenAI (ChatGPT Chat Completions API)
@@ -461,51 +481,67 @@ module.exports = async (req, res) => {
     if (!payload) {
       return sendJson(res, 400, { ok: false, code: 'empty_prompt', error: '질문 내용이나 사진을 함께 보내 주세요.' });
     }
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cfg.gemini.model)}:generateContent`;
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), UPSTREAM_TIMEOUT_MS);
-    try {
-      const upstream = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cfg.gemini.apiKey },
-        body: JSON.stringify(payload),
-        signal: ctrl.signal
-      });
-      const rawText = await upstream.text();
-      let data = null;
-      try { data = JSON.parse(rawText); } catch { /* non-JSON */ }
-      if (!upstream.ok) {
-        const detail = data?.error?.message || data?.error?.status || rawText.slice(0, 200);
-        const mapped = mapGeminiError(upstream.status, detail, cfg.gemini.model);
-        return sendJson(res, mapped.status, { ok: false, code: mapped.code, error: mapped.error });
-      }
-      const { text, finishReason, usage } = extractGeminiText(data);
-      if (!text) {
-        const blocked = finishReason === 'SAFETY' || finishReason === 'PROHIBITED_CONTENT';
-        return sendJson(res, 422, {
-          ok: false,
-          code: blocked ? 'safety_blocked' : 'empty_response',
-          error: blocked
-            ? '안전 정책으로 답변이 제한되었어요. 표현을 조금 바꿔서 다시 물어봐 주세요.'
-            : '제미나이가 답변을 만들지 못했어요. 다시 시도해 주세요.'
+    const rawEnvModel = String(process.env.GEMINI_MODEL || '').trim();
+    const isRetiredLegacy = /^(?:models\/)?gemini-(?:1\.5|2\.0|2\.5)-(?:flash|pro)$/i.test(rawEnvModel);
+    const candidates = (!rawEnvModel || isRetiredLegacy)
+      ? [cfg.gemini.model, ...GEMINI_FALLBACK_MODELS.filter(m => m !== cfg.gemini.model)]
+      : [cfg.gemini.model];
+    let lastMapped = null;
+    for (let i = 0; i < candidates.length; i++) {
+      const model = candidates[i];
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), UPSTREAM_TIMEOUT_MS);
+      try {
+        const upstream = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cfg.gemini.apiKey },
+          body: JSON.stringify(payload),
+          signal: ctrl.signal
         });
+        const rawText = await upstream.text();
+        let data = null;
+        try { data = JSON.parse(rawText); } catch { /* non-JSON */ }
+        if (!upstream.ok) {
+          const mapped = mapGeminiError(upstream.status, data?.error || null, rawText, model);
+          lastMapped = mapped;
+          if (mapped.code === 'model_not_found' && i + 1 < candidates.length) {
+            continue;
+          }
+          return sendJson(res, mapped.status, { ok: false, code: mapped.code, error: mapped.error });
+        }
+        const { text, finishReason, usage } = extractGeminiText(data);
+        if (!text) {
+          const blocked = finishReason === 'SAFETY' || finishReason === 'PROHIBITED_CONTENT';
+          return sendJson(res, 422, {
+            ok: false,
+            code: blocked ? 'safety_blocked' : 'empty_response',
+            error: blocked
+              ? '안전 정책으로 답변이 제한되었어요. 표현을 조금 바꿔서 다시 물어봐 주세요.'
+              : `제미나이가 답변을 만들지 못했어요.${finishReason ? ` (${finishReason})` : ''} 다시 시도해 주세요.`
+          });
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          provider: 'gemini',
+          model,
+          text,
+          truncated: finishReason === 'MAX_TOKENS',
+          ...(usage ? { usage } : {})
+        });
+      } catch (e) {
+        if (ctrl.signal.aborted || e?.name === 'AbortError') {
+          return sendJson(res, 504, { ok: false, code: 'timeout', error: '제미나이 응답 시간이 초과되었어요. 내용을 조금 줄여서 다시 시도해 주세요.' });
+        }
+        return sendJson(res, 502, { ok: false, code: 'network_error', error: '제미나이 서버에 연결하지 못했어요. 잠시 뒤에 다시 시도해 주세요.' });
+      } finally {
+        clearTimeout(timer);
       }
-      return sendJson(res, 200, {
-        ok: true,
-        provider: 'gemini',
-        model: cfg.gemini.model,
-        text,
-        truncated: finishReason === 'MAX_TOKENS',
-        ...(usage ? { usage } : {})
-      });
-    } catch (e) {
-      if (ctrl.signal.aborted || e?.name === 'AbortError') {
-        return sendJson(res, 504, { ok: false, code: 'timeout', error: '제미나이 응답 시간이 초과되었어요. 내용을 조금 줄여서 다시 시도해 주세요.' });
-      }
-      return sendJson(res, 502, { ok: false, code: 'network_error', error: '제미나이 서버에 연결하지 못했어요. 잠시 뒤에 다시 시도해 주세요.' });
-    } finally {
-      clearTimeout(timer);
     }
+    if (lastMapped) {
+      return sendJson(res, lastMapped.status, { ok: false, code: lastMapped.code, error: lastMapped.error });
+    }
+    return sendJson(res, 502, { ok: false, code: 'upstream_error', error: '제미나이 서버에서 일시적인 오류가 발생했어요. 잠시 뒤에 다시 시도해 주세요.' });
   }
 
   if (provider === 'claude') {

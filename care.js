@@ -27,8 +27,10 @@ window.care = (() => {
   function pricingFor(who, model = '') {
     const m = String(model || '').toLowerCase();
     if (who == 'gemini') {
-      if (/pro/.test(m)) return { inPerM: 1.25, outPerM: 10.0 };
-      return { inPerM: 0.15, outPerM: 0.60 }; // flash 기본
+      if (/pro|carbon|neon/.test(m)) return { inPerM: 1.25, outPerM: 10.0 };
+      if (/3\.5-flash-lite/.test(m)) return { inPerM: 0.30, outPerM: 2.50 };
+      if (/3\.[68]-flash/.test(m)) return { inPerM: 1.50, outPerM: 7.50 };
+      return { inPerM: 0.30, outPerM: 2.50 }; // flash 기본
     }
     if (who == 'gpt') {
       if (/mini|nano|luna/.test(m)) return { inPerM: 0.15, outPerM: 0.60 };

@@ -739,7 +739,11 @@
   const FACE = { claude: 'claude', gemini: 'gemini', gpt: 'gpt', bird: 'bird', pickle: 'pickle', me: 'jjining' };
   const row = (who, text, from, ...more) => el('li', { className: 'talk ' + who }, el('img', { src: `./${FACE[who]}.png`, alt: '' }), el('b', {}, M.NAME[who], ...(from ? [el('small', { textContent: from })] : [])), el('div', { className: 'words' }, ...(text == null ? [] : [el('p', { textContent: text })]), ...more));
   function words(m, ul, pen) {
-    const out = m.turns.map(t => row(t.who, t.text, t.who == 'pickle' ? '노션에 쓴 진짜 의견' : '', ...(t.who == 'me' && t.text ? [btn('내 말 고치기', () => pen.open(m, 'm' + t.round))] : []))); if (M.waiting(m)) out.push(row('pickle', '아직 피클이 노션에 답을 쓰지 않았어요. 피클이 쓰면 저절로 여기에 떠요. 급하면 전달 카드의 문장을 피클에게 보내 주세요.', '', Object.assign(btn(M.S.looking ? '보는 중…' : '노션 다시 읽기', M.look), { disabled: M.S.looking || M.S.notion != 'on' })));
+    const out = m.turns.map(t => {
+      const li = row(t.who, t.text, t.error ? '응답 실패' : t.who == 'pickle' ? '노션에 쓴 진짜 의견' : '', ...(t.who == 'me' && t.text ? [btn('내 말 고치기', () => pen.open(m, 'm' + t.round))] : []));
+      if (t.error) li.classList.add('err');
+      return li;
+    }); if (M.waiting(m)) out.push(row('pickle', '아직 피클이 노션에 답을 쓰지 않았어요. 피클이 쓰면 저절로 여기에 떠요. 급하면 전달 카드의 문장을 피클에게 보내 주세요.', '', Object.assign(btn(M.S.looking ? '보는 중…' : '노션 다시 읽기', M.look), { disabled: M.S.looking || M.S.notion != 'on' })));
     if (M.outside(m)) out.push(row('bird', '전달 카드의 문장을 버드에게 보내 주세요. 버드가 의견을 적으면 여기에 저절로 나타나요.', '')); ul.replaceChildren(...out);
   }
   const summary = m => { const k = Object.keys(m.sums ?? {}).sort((a, b) => a.slice(1) - b.slice(1)).at(-1); return k ? [el('h3', { textContent: '회의 정리' }), el('p', { className: 'sumup', textContent: m.sums[k] })] : []; };
@@ -1264,7 +1268,7 @@
         seats.replaceChildren(...[['claude', '클로드', { wait: '오는 중', on: '참석', no: '연결 전' }[M.S.claude], M.S.claude == 'on'], ['gemini', '제미나이', { wait: '오는 중', on: '참석', no: '연결 전' }[M.S.gemini], M.S.gemini == 'on'], ['gpt', '챗GPT', { wait: '오는 중', on: '참석', maybe: '초대 중', no: '연결 전' }[M.S.gpt], M.S.gpt == 'on'], ['pickle', '피클', { wait: '오는 중', on: '노션으로 참석', no: '연결 전' }[M.S.notion], M.S.notion == 'on'], ['bird', '버드', { wait: '오는 중', on: '부르면 참석', no: '자리 비움' }[M.S.relay], M.S.relay == 'on']].map(([k, n, s, yes]) => el('li', { className: yes ? 'on' : '' }, el('a', { href: window.facts.HOMES[k], target: '_blank', rel: 'noopener', title: n + ' 열기' }, el('img', { src: `./${k}.png`, alt: '' }), el('b', { textContent: n }), el('span', { textContent: s })))));
         info.textContent = waitText('meetings') || M.S.error || (run ? `${run.of}바퀴 중 ${run.at}바퀴째 이야기하는 중이에요. 끝날 때까지 이 화면을 열어 두세요.` : '') || M.S.note || (msg ? '' : !lead ? '연결된 AI 비서가 아직 없어요.' : m ? '' : M.S.notion == 'on' ? '주제를 적고 회의 시작을 누르면 비서들이 차례로 이야기하고, 노션 회의록에도 적어 둬요.' : '주제를 적고 회의 시작을 누르면 연결된 비서들이 차례로 이야기해요.');
         for (const e of [title, del, ul, say2, tools]) e.hidden = !m; handCard(hand, handsOf(m)); del.check(m); pen.check(m); fixTopic.disabled = !store.can('meetings'); if (!m) { flow.replaceChildren(); return; }
-        const activeLead = lead || 'claude', r = M.rounds(m), spoke = !!M.turn(m, activeLead, r) || ['claude', 'gemini', 'gpt'].some(w => !!M.turn(m, w, r)); title.textContent = m.topic; words(m, ul, pen); more.textContent = spoke ? (n > 1 ? n + '바퀴 더' : '한 바퀴 더') : `${M.NAME[activeLead]}에게 묻기`; end.hidden = !m.turns.some(t => ['claude', 'gemini', 'gpt'].includes(t.who));
+        const activeLead = lead || 'claude', r = M.rounds(m), spoke = !!M.turn(m, activeLead, r) || ['claude', 'gemini', 'gpt'].some(w => !!M.turn(m, w, r)); title.textContent = m.topic; words(m, ul, pen); more.textContent = spoke ? (n > 1 ? n + '바퀴 더' : '한 바퀴 더') : `${M.NAME[activeLead]}에게 묻기`; end.hidden = !m.turns.some(t => !t.error && ['claude', 'gemini', 'gpt'].includes(t.who));
         const x = M.missing(m); again.hidden = !x || !!b || M.isWriting() || M.S.notion != 'on'; flow.replaceChildren(...(M.S.busy?.id == m.id ? [row(b.who, b.text || '생각하는 중이에요…', b.kind == 'sum' ? '회의를 정리하는 중' : '', btn(b.who != activeLead ? '건너뛰기' : '멈추기', () => b.who == activeLead && M.S.run ? M.S.run.stop() : b.stop()))] : [])); sum.replaceChildren(...summary(m));
       };
     }],
@@ -1274,7 +1278,7 @@
     log: ['회의록', ['meetings', 'meeting'], box => {
       const info = el('p', { className: 'empty', role: 'status' }), w = el('div'), seen = () => M.all().find(x => x.id == S.view), pen = editor(), wipeLog = wipe(seen, () => { S.view = ''; live.draw(); }, btn('주제 고치기', () => { const m = seen(); if (m) pen.open(m, 't1'); })); box.append(info, pen, w);
       return why => {
-        if (why == 'text') return; const all = M.all(); wipeLog.check(seen()); pen.check(seen()); const m = all.find(x => x.id == S.view), who = x => [...new Set(x.turns.map(t => M.NAME[t.who]))].join(', ') || '아직 답 없음'; info.textContent = waitText('meetings') || (all.length ? '' : '아직 회의록이 없어요. 회의를 시작하면 여기에 남아요.');
+        if (why == 'text') return; const all = M.all(); wipeLog.check(seen()); pen.check(seen()); const m = all.find(x => x.id == S.view), who = x => [...new Set(x.turns.filter(t => !t.error).map(t => M.NAME[t.who]))].join(', ') || '아직 답 없음'; info.textContent = waitText('meetings') || (all.length ? '' : '아직 회의록이 없어요. 회의를 시작하면 여기에 남아요.');
         if (m) { const ul = el('ul'); words(m, ul, pen); w.replaceChildren(btn('‹ 목록으로', () => { S.view = ''; live.draw(); }), el('h3', { textContent: m.topic }), small(m.tag), wipeLog, ...summary(m), el('h3', { textContent: '대화' }), ul, small(link(M.urlOf(m), '노션에서 보기'))); return; }
         w.replaceChildren(el('ul', {}, ...all.map(x => el('li', {}, el('button', { type: 'button', className: 'note', onclick: () => { S.view = x.id; live.draw(); $('body').scrollTop = 0; } }, el('span', { textContent: x.tag }), el('b', { textContent: x.topic }), el('small', { textContent: who(x) + (Object.keys(x.sums ?? {}).length ? ', 정리함' : '') }))))), ...moreBtn('meetings'), small(link(M.URL, '노션 회의록 열기')));
       };
@@ -1777,7 +1781,7 @@
       );
       box.append(infoCard, openGuide, btnRow, toc, small('실제 화면 그림과 흐름도가 함께 담겨 있어요. 인쇄 창에서 "PDF로 저장"을 누르면 그림이 잘리지 않게 깔끔하게 보관할 수 있어요.'));
       const draw = () => {
-        const v = appMeta.version || 'v2027-17';
+        const v = appMeta.version || 'v2027-18';
         const u = appMeta.updatedAtKst || '최신 기준';
         infoCard.replaceChildren(
           el('h4', {}, '찌닝 오피스 사용자 매뉴얼 ', el('span', { className: 'gbadge', textContent: v })),
@@ -1892,7 +1896,7 @@
   for (const [k, [name, color, tabs, svg]] of Object.entries(ROOMS)) if (svg) { const b = el('button', { type: 'button', id: 'go-' + k, innerHTML: svg }); b.append(name); b.style.setProperty('--b', color); b.onclick = () => window.office?.visit(tabs[0]) ?? open(tabs[0]); $('nav').append(b); }
   // money that runs out is told by a small mark on the AI 회의 button, not by a sign in the picture
   const alarm = () => { const n = window.care.news(), b = $('go-meet'); if (!b) return; let e = b.querySelector('.badge'); if (!n) return e?.remove(); if (!e) b.append(e = el('span', { className: 'badge', textContent: '!' })); e.ariaLabel = e.title = n.text; }; alarm(); store.on(n => { if (['home', 'meetings', 'jobs', 'team', 'status'].includes(n)) alarm(); }); setInterval(alarm, 6e5);
-  let appMeta = { version: 'v2027-17', cacheName: 'jjining-office-v2027-17', updatedAtKst: '' }, appMetaLoaded = false;
+  let appMeta = { version: 'v2027-18', cacheName: 'jjining-office-v2027-18', updatedAtKst: '' }, appMetaLoaded = false;
   function applyAppVer() {
     const badge = $('app-ver');
     if (badge && appMeta.version) badge.textContent = appMeta.version;
