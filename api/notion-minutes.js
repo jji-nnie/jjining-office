@@ -86,12 +86,81 @@ function formatKstDate(ts) {
   };
 }
 
-function formatSubpageTitle(nextNum, at, topic) {
+const MAX_SHORT_TITLE_LEN = 26;
+
+function trimToWordBoundary(text, maxLen = MAX_SHORT_TITLE_LEN) {
+  const s = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!s) return '';
+  if (s.length <= maxLen) return s;
+
+  const cut = s.slice(0, maxLen);
+  const lastSpace = cut.lastIndexOf(' ');
+  let picked = lastSpace >= 10 ? cut.slice(0, lastSpace).trim() : cut.trim();
+
+  // 문장 끝에 덩그러니 남은 접속·수식어만 가볍게 정리 (명사 어근은 훼손하지 않음)
+  picked = picked
+    .replace(/\s+(?:및|또는|그리고|하지만|그러나|어떻게|무엇을|대해|대해서|대한|위한|관한|관련|관련해|관련해서|통해|통해서|위해|위해서)$/u, '')
+    .replace(/[,:;·\-/|(\[{]+$/u, '')
+    .trim();
+
+  return picked || cut.trim();
+}
+
+function sanitizeShortTitle(raw, maxLen = MAX_SHORT_TITLE_LEN) {
+  let s = String(raw || '').replace(/\r\n?/g, '\n').trim();
+  if (!s) return '';
+  // 첫 비어있지 않은 줄만 취하고 마크다운·따옴표·번호·날짜·라벨 접두를 순서 무관하게 반복 제거
+  s = s.split('\n').map(l => l.trim()).find(Boolean) || '';
+  for (let i = 0; i < 4; i++) {
+    const prev = s;
+    s = s
+      .replace(/^[#>*\-\s•∙]+/u, '')
+      .replace(/\*\*/g, '')
+      .replace(/^["'“”‘’`「」『』\[\]()]+|["'“”‘’`「」『』\[\]()]+$/gu, '')
+      .replace(/^(?:핵심\s*요약\s*제목|요약\s*제목|핵심\s*제목|회의\s*제목|제목|요약)\s*[:：]\s*/u, '')
+      .replace(/^\d+\s*\]\s*/u, '')
+      .replace(/^\d{4}[.\-/]\d{1,2}[.\-/]\d{1,2}\s+/u, '')
+      .trim();
+    if (s === prev) break;
+  }
+  s = s.replace(/\s+/g, ' ').replace(/[.?!~…]+$/u, '').trim();
+  return trimToWordBoundary(s, maxLen);
+}
+
+function extractFallbackShortTitle(topic, maxLen = MAX_SHORT_TITLE_LEN) {
+  const clean = String(topic || '').replace(/\r\n?/g, '\n').trim();
+  if (!clean) return 'AI 회의';
+
+  // 첫 줄·첫 문장 추출
+  const firstLine = clean.split('\n').map(l => l.trim()).find(Boolean) || '';
+  const firstSentence = firstLine.split(/(?<=[.?!？！])\s+/u)[0] || firstLine;
+  let s = firstSentence
+    .replace(/^[#>*\-\s•∙]+/u, '')
+    .replace(/\s+/g, ' ')
+    .replace(/[.?!？！~…]+$/u, '')
+    .trim();
+
+  // 구어체 요청·질문 어미 정리 (남는 핵심 문구가 충분할 때만)
+  const strippedTail = s.replace(
+    /\s*(?:어떻게\s*(?:하면|진행하면|준비하면|해야)\s*(?:좋을까요|좋을까|될까요|할까요)|어떻게\s*할까요|알려\s*주세요|알려주세요|알려\s*줘|알려줘|정리해\s*주세요|정리해주세요|정리해\s*줘|정리해줘|추천해\s*주세요|추천해주세요|추천해\s*줘|추천해줘|비교해\s*주세요|비교해주세요|비교해\s*줘|비교해줘|해\s*주세요|해주세요|해\s*줘|해줘|부탁드립니다|부탁해요|부탁해|궁금합니다|궁금해요|궁금해|고민이에요|고민입니다|할까요|어떨까요)\s*$/u,
+    ''
+  ).trim();
+  if (strippedTail.length >= 4) s = strippedTail;
+
+  const strippedHead = s.replace(/^(?:안녕하세요|혹시|저기|그런데)\s+/u, '').trim();
+  if (strippedHead.length >= 6) s = strippedHead;
+
+  const out = trimToWordBoundary(s, maxLen);
+  return out || 'AI 회의';
+}
+
+function formatSubpageTitle(nextNum, at, topic, shortTitle = '') {
   const numStr = String(Math.max(1, Number(nextNum) || 1)).padStart(2, '0');
   const { ymd } = formatKstDate(at);
-  const clean = String(topic || '').replace(/\s+/g, ' ').trim();
-  const shortTopic = clean ? (clean.length > 45 ? clean.slice(0, 45).trimEnd() + '…' : clean) : 'AI 회의';
-  return `${numStr}] ${ymd} ${shortTopic}`;
+  const picked = sanitizeShortTitle(shortTitle, MAX_SHORT_TITLE_LEN)
+    || extractFallbackShortTitle(topic, MAX_SHORT_TITLE_LEN)
+    || 'AI 회의';
+  return `${numStr}] ${ymd} ${picked}`;
 }
 
 function heading2(text) {
@@ -423,6 +492,7 @@ const handler = async (req, res) => {
   }
 
   const topic = String(body?.topic || '').trim();
+  const shortTitle = String(body?.shortTitle || '').trim();
   const turns = Array.isArray(body?.turns) ? body.turns : [];
   const summary = String(body?.summary || '').trim();
   const attendees = Array.isArray(body?.attendees) ? body.attendees : [];
@@ -443,7 +513,7 @@ const handler = async (req, res) => {
       return sendJson(res, numRes.mapped.status, { ok: false, code: numRes.mapped.code, error: numRes.mapped.error });
     }
 
-    const title = formatSubpageTitle(numRes.nextNum, at, topic);
+    const title = formatSubpageTitle(numRes.nextNum, at, topic, shortTitle);
     const blocks = buildMinutesBlocks({ topic, at, attendees, turns, summary });
     const created = await createSubpage(cfg, parent.pageId, title, blocks);
     if (!created.ok) {
@@ -469,6 +539,8 @@ const handler = async (req, res) => {
 handler._test = {
   normalizeNotionId,
   formatKstDate,
+  sanitizeShortTitle,
+  extractFallbackShortTitle,
   formatSubpageTitle,
   buildMinutesBlocks,
   clearCache: () => cachedParentIds.clear()

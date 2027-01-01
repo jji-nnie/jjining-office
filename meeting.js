@@ -343,7 +343,7 @@ window.meeting = (() => {
   const see = async id => body(await mcp.callTool('Notion', 'notion-fetch', { id }, { cache: { refresh: true } }));
   const old = m => Object.keys(m.notion ?? {}).length > 0, pageOf = m => m.page ?? (old(m) ? PAGE : null), urlOf = m => m?.notionSubpage?.url || (AT + (m?.page ?? PAGE));
   const bare = t => plain(t).replace(/[^\p{L}\p{N}]/gu, ''), idOf = t => /([0-9a-f]{32})(?![0-9a-f])/i.exec(String(t).replace(/-/g, ''))?.[1].toLowerCase();
-  const nameOf = (at, text) => { const d = new Date(at), t = text.replace(/\s+/g, ' ').trim(); return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')} ${t.length > 45 ? t.slice(0, 45).trimEnd() + '…' : t}`; };
+  const nameOf = (at, text) => { const d = new Date(at); return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')} ${fallbackShortTitle(text)}`; };
   // a new page in the folder. again : an earlier try may have worked after all, so look for that page first
   async function make(name, content, again, before) { // before : the name it may have had when 찌닝 changed the topic later
     const kids = [...(await see(PAGE)).matchAll(/<page\b[^>]*url="([^"]+)"[^>]*>([^<]*)<\/page>/g)].map(x => ({ id: idOf(x[1]), title: plain(x[2]).trim() })), mine = new Set(['meetings', 'team'].flatMap(l => store.can(l) ? store.all(l) : []).map(x => x.page));
@@ -675,7 +675,94 @@ window.meeting = (() => {
     pickleInitPolled = false;
   }
 
-  // ---- 노션 AI 회의록 하위 페이지 저장 (/api/notion-minutes) : 보안 마스킹 후 '찌닝 오피스 AI 회의록' 하위 페이지 생성
+  // ---- 노션 AI 회의록 하위 페이지 저장 (/api/notion-minutes) : 보안 마스킹 + AI 1줄 핵심 제목 요약 후 하위 페이지 생성
+  const MAX_SHORT_TITLE = 26;
+  function trimShortTitle(text, maxLen = MAX_SHORT_TITLE) {
+    const s = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!s) return '';
+    if (s.length <= maxLen) return s;
+    const cut = s.slice(0, maxLen);
+    const sp = cut.lastIndexOf(' ');
+    let picked = sp >= 10 ? cut.slice(0, sp).trim() : cut.trim();
+    picked = picked
+      .replace(/\s+(?:및|또는|그리고|하지만|그러나|어떻게|무엇을|대해|대해서|대한|위한|관한|관련|관련해|관련해서|통해|통해서|위해|위해서)$/u, '')
+      .replace(/[,:;·\-/|(\[{]+$/u, '')
+      .trim();
+    return picked || cut.trim();
+  }
+  function cleanShortTitle(raw, maxLen = MAX_SHORT_TITLE) {
+    let s = String(raw || '').replace(/\r\n?/g, '\n').trim();
+    if (!s) return '';
+    s = s.split('\n').map(l => l.trim()).find(Boolean) || '';
+    for (let i = 0; i < 4; i++) {
+      const prev = s;
+      s = s
+        .replace(/^[#>*\-\s•∙]+/u, '')
+        .replace(/\*\*/g, '')
+        .replace(/^["'“”‘’`「」『』\[\]()]+|["'“”‘’`「」『』\[\]()]+$/gu, '')
+        .replace(/^(?:핵심\s*요약\s*제목|요약\s*제목|핵심\s*제목|회의\s*제목|제목|요약)\s*[:：]\s*/u, '')
+        .replace(/^\d+\s*\]\s*/u, '')
+        .replace(/^\d{4}[.\-/]\d{1,2}[.\-/]\d{1,2}\s+/u, '')
+        .trim();
+      if (s === prev) break;
+    }
+    s = s.replace(/\s+/g, ' ').replace(/[.?!~…]+$/u, '').trim();
+    return trimShortTitle(s, maxLen);
+  }
+  function fallbackShortTitle(topic, maxLen = MAX_SHORT_TITLE) {
+    const clean = String(topic || '').replace(/\r\n?/g, '\n').trim();
+    if (!clean) return 'AI 회의';
+    const firstLine = clean.split('\n').map(l => l.trim()).find(Boolean) || '';
+    const firstSentence = firstLine.split(/(?<=[.?!？！])\s+/u)[0] || firstLine;
+    let s = firstSentence
+      .replace(/^[#>*\-\s•∙]+/u, '')
+      .replace(/\s+/g, ' ')
+      .replace(/[.?!？！~…]+$/u, '')
+      .trim();
+    const strippedTail = s.replace(
+      /\s*(?:어떻게\s*(?:하면|진행하면|준비하면|해야)\s*(?:좋을까요|좋을까|될까요|할까요)|어떻게\s*할까요|알려\s*주세요|알려주세요|알려\s*줘|알려줘|정리해\s*주세요|정리해주세요|정리해\s*줘|정리해줘|추천해\s*주세요|추천해주세요|추천해\s*줘|추천해줘|비교해\s*주세요|비교해주세요|비교해\s*줘|비교해줘|해\s*주세요|해주세요|해\s*줘|해줘|부탁드립니다|부탁해요|부탁해|궁금합니다|궁금해요|궁금해|고민이에요|고민입니다|할까요|어떨까요)\s*$/u,
+      ''
+    ).trim();
+    if (strippedTail.length >= 4) s = strippedTail;
+    const strippedHead = s.replace(/^(?:안녕하세요|혹시|저기|그런데)\s+/u, '').trim();
+    if (strippedHead.length >= 6) s = strippedHead;
+    return trimShortTitle(s, maxLen) || 'AI 회의';
+  }
+  async function summarizeMinutesTitle(safeTopic, safeSummary = '') {
+    const fb = fallbackShortTitle(safeTopic);
+    const who = ['gemini', 'gpt', 'claude'].find(w => apiAi[w]);
+    if (!who) return fb;
+    const provider = who == 'gpt' ? 'openai' : who;
+    const prompt = [
+      '아래 회의 질문/주제를 노션 회의록 하위 페이지 제목용으로 핵심만 1줄 요약해 줘.',
+      '규칙:',
+      '- 공백 포함 12~24자 이내의 짧은 명사구 (최대 26자 절대 초과 금지)',
+      '- 번호, 날짜, 따옴표, 이모지, 말줄임표(...), 마침표 없이 제목 문구만 1줄 출력',
+      '- "~해줘", "~할까요", "~어떻게" 같은 질문 어미는 빼고 핵심 주제만 압축',
+      '',
+      `질문/주제 : ${String(safeTopic || '').slice(0, 600)}`,
+      ...(safeSummary ? [`결론 참고 : ${String(safeSummary).slice(0, 240)}`] : [])
+    ].join('\n');
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 12000);
+    try {
+      const res = await fetch('/api/ai', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider, prompt }),
+        signal: ctrl.signal
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.ok && data.text) {
+        try { window.care?.recordUsage?.(who, { model: data.model || S.models?.[who] || '', usage: data.usage || null }); } catch { /* ignore */ }
+        const cleaned = cleanShortTitle(sanitizeForPickle(data.text), MAX_SHORT_TITLE);
+        if (cleaned) return cleaned;
+      }
+    } catch { /* fallback below */ }
+    finally { clearTimeout(timer); }
+    return fb;
+  }
   function latestSummaryText(m) {
     const sums = m?.sums ?? {};
     const keys = Object.keys(sums).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
@@ -717,14 +804,16 @@ window.meeting = (() => {
       return { ok: false, error: S.error };
     }
     const attendees = [...new Set(safeTurns.filter(t => t.who && t.who != 'me').map(t => NAME[t.who] || t.name || t.who))];
-    S.minutesSaving = true; S.error = ''; S.note = '노션에 새 하위 페이지를 만드는 중이에요…'; tell();
+    S.minutesSaving = true; S.error = ''; S.note = '핵심 제목을 요약해 노션 하위 페이지를 만드는 중이에요…'; tell();
     try {
+      const shortTitle = await summarizeMinutesTitle(safeTopic, safeSummary);
       const res = await fetch('/api/notion-minutes', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           topic: safeTopic,
+          shortTitle,
           at: m.at || Date.now(),
           attendees,
           turns: safeTurns,
