@@ -5,7 +5,7 @@ window.meeting = (() => {
   // PAGE is used like a folder : every topic gets a page of its own in it, "1] 2026.12.29 주제 …". What was written before that (12/28) stays on PAGE itself
   const RELAY = 'jjining relay', LAW = '법령(Korean law)'; // the connectors' names in claude.ai
   const ROUNDS = [1, 2, 3, 5];
-  const S = { claude: 'wait', notion: 'wait', pickleApi: 'wait', pickleBusy: false, picklePolling: false, gemini: 'wait', gpt: 'wait', relay: 'no', models: {}, busy: null, run: null, plan: { n: 3, off: [] }, error: '', note: '', looking: false }, ears = [];
+  const S = { claude: 'wait', notion: 'wait', pickleApi: 'wait', pickleBusy: false, picklePolling: false, minutesApi: 'wait', minutesSaving: false, gemini: 'wait', gpt: 'wait', relay: 'no', models: {}, busy: null, run: null, plan: { n: 3, off: [] }, error: '', note: '', looking: false }, ears = [];
   const apiAi = { claude: false, gemini: false, gpt: false };
   try { const p = JSON.parse(localStorage['office-talk']); if (ROUNDS.includes(p.n) && Array.isArray(p.off)) S.plan = { n: p.n, off: p.off.filter(w => w == 'gemini' || w == 'gpt') }; } catch { /* first visit */ }
   const plan = part => { Object.assign(S.plan, part); try { localStorage['office-talk'] = JSON.stringify(S.plan); } catch { /* only for this visit */ } tell(); };
@@ -341,14 +341,15 @@ window.meeting = (() => {
   const body = r => { let p = r.payload; if (typeof p == 'string') try { p = JSON.parse(p); } catch { /* already plain text */ } return typeof p == 'string' ? p : p?.text ?? ''; };
   const done = (id, key, too = []) => { const m = store.get('meetings', id); if (m) store.edit('meetings', id, { notion: { ...m.notion, ...Object.fromEntries([key, ...too].map(k => [k, true])) } }); };
   const see = async id => body(await mcp.callTool('Notion', 'notion-fetch', { id }, { cache: { refresh: true } }));
-  const old = m => Object.keys(m.notion ?? {}).length > 0, pageOf = m => m.page ?? (old(m) ? PAGE : null), urlOf = m => AT + (m.page ?? PAGE);
+  const old = m => Object.keys(m.notion ?? {}).length > 0, pageOf = m => m.page ?? (old(m) ? PAGE : null), urlOf = m => m?.notionSubpage?.url || (AT + (m?.page ?? PAGE));
   const bare = t => plain(t).replace(/[^\p{L}\p{N}]/gu, ''), idOf = t => /([0-9a-f]{32})(?![0-9a-f])/i.exec(String(t).replace(/-/g, ''))?.[1].toLowerCase();
-  const nameOf = (at, text) => { const d = new Date(at), t = text.replace(/\s+/g, ' ').trim(); return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')} 주제 ${t.length > 60 ? t.slice(0, 60) + '…' : t}`; };
+  const nameOf = (at, text) => { const d = new Date(at), t = text.replace(/\s+/g, ' ').trim(); return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')} ${t.length > 45 ? t.slice(0, 45).trimEnd() + '…' : t}`; };
   // a new page in the folder. again : an earlier try may have worked after all, so look for that page first
   async function make(name, content, again, before) { // before : the name it may have had when 찌닝 changed the topic later
     const kids = [...(await see(PAGE)).matchAll(/<page\b[^>]*url="([^"]+)"[^>]*>([^<]*)<\/page>/g)].map(x => ({ id: idOf(x[1]), title: plain(x[2]).trim() })), mine = new Set(['meetings', 'team'].flatMap(l => store.can(l) ? store.all(l) : []).map(x => x.page));
     const was = again && kids.findLast(k => k.id && !mine.has(k.id) && /^\d+\D/.test(k.title) && [name, before].some(n => n && bare(k.title.replace(/^\d+/, '')) == bare(n))); if (was) return { page: was.id, pageName: was.title, had: true };
-    const title = `${Math.max(0, ...kids.map(k => +/^(\d+)\]/.exec(k.title)?.[1] || 0)) + 1}] ${name}`, got = await mcp.callTool('Notion', 'notion-create-pages', { parent: { type: 'page_id', page_id: PAGE }, pages: [{ properties: { title }, content }], allow_async: false }); let p = got.payload; if (typeof p == 'string') try { p = JSON.parse(p); } catch { /* read below */ }
+    const nextN = Math.max(0, ...kids.map(k => +/^(\d+)\]/.exec(k.title)?.[1] || 0)) + 1;
+    const title = `${String(nextN).padStart(2, '0')}] ${name}`, got = await mcp.callTool('Notion', 'notion-create-pages', { parent: { type: 'page_id', page_id: PAGE }, pages: [{ properties: { title }, content }], allow_async: false }); let p = got.payload; if (typeof p == 'string') try { p = JSON.parse(p); } catch { /* read below */ }
     const page = idOf(p?.pages?.[0]?.id ?? '') ?? idOf(p?.pages?.[0]?.url ?? ''); if (!page) throw {}; return { page, pageName: title };
   }
   let writing = false, line = Promise.resolve(); // one write at a time, the others wait in line
@@ -674,27 +675,121 @@ window.meeting = (() => {
     pickleInitPolled = false;
   }
 
+  // ---- 노션 AI 회의록 하위 페이지 저장 (/api/notion-minutes) : 보안 마스킹 후 '찌닝 오피스 AI 회의록' 하위 페이지 생성
+  function latestSummaryText(m) {
+    const sums = m?.sums ?? {};
+    const keys = Object.keys(sums).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+    return keys.length ? String(sums[keys[keys.length - 1]] || '').trim() : '';
+  }
+  function minutesPlainText(m) {
+    if (!m) return '';
+    const parts = [String(m.topic || '').trim()];
+    for (const t of (m.turns ?? [])) {
+      if (t && !t.error && String(t.text || '').trim()) parts.push(String(t.text).trim());
+    }
+    const sumText = latestSummaryText(m);
+    if (sumText) parts.push(sumText);
+    return parts.filter(Boolean).join('\n\n');
+  }
+  async function saveMinutesToNotion(m, ok) {
+    if (!m || S.minutesSaving || S.minutesApi != 'on' || !store.can('meetings')) {
+      return { ok: false, error: '노션 회의록 저장이 아직 준비되지 않았어요.' };
+    }
+    const fullPlain = minutesPlainText(m);
+    if (fullPlain && window.shield?.stop?.(fullPlain, ok)) {
+      return { ok: false, error: '밖에 나가면 안 되는 비공개 말이 들어 있어서 노션에 저장할 수 없어요.' };
+    }
+    let safeTopic, safeTurns, safeSummary;
+    try {
+      safeTopic = sanitizeForPickle(m.topic || 'AI 회의');
+      const rawTurns = (m.turns ?? []).filter(t => t && !t.error && String(t.text || '').trim());
+      safeTurns = rawTurns.map(t => ({
+        who: t.who,
+        name: NAME[t.who] || t.who,
+        round: Number(t.round) || 1,
+        text: sanitizeForPickle(t.text)
+      }));
+      const rawSum = latestSummaryText(m);
+      safeSummary = rawSum ? sanitizeForPickle(rawSum) : '';
+    } catch (e) {
+      S.error = e?.told || '민감정보 확인 중 저장이 중단되었어요.';
+      tell();
+      return { ok: false, error: S.error };
+    }
+    const attendees = [...new Set(safeTurns.filter(t => t.who && t.who != 'me').map(t => NAME[t.who] || t.name || t.who))];
+    S.minutesSaving = true; S.error = ''; S.note = '노션에 새 하위 페이지를 만드는 중이에요…'; tell();
+    try {
+      const res = await fetch('/api/notion-minutes', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          topic: safeTopic,
+          at: m.at || Date.now(),
+          attendees,
+          turns: safeTurns,
+          summary: safeSummary
+        })
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) {
+        const err = res.status == 401
+          ? '로그인이 필요해요. 비밀번호를 입력해 로그인한 뒤 다시 저장해 주세요.'
+          : (data?.error || '노션 하위 페이지로 저장하지 못했어요.');
+        S.error = err; S.note = '';
+        return { ok: false, error: err };
+      }
+      const saved = {
+        pageId: data.pageId || '',
+        url: data.url || '',
+        title: data.title || '',
+        number: data.number,
+        savedAt: new Date().toISOString()
+      };
+      const cur = store.get('meetings', m.id);
+      if (cur) {
+        const cleanPid = idOf(saved.pageId) || saved.pageId;
+        store.edit('meetings', m.id, {
+          notionSubpage: saved,
+          ...(!cur.page && cleanPid ? { page: cleanPid, pageName: saved.title } : {})
+        });
+      }
+      S.note = `노션 하위 페이지로 저장했어요 : ${saved.title}`;
+      ears.forEach(f => f('minutes_saved', saved));
+      return { ok: true, ...saved };
+    } catch {
+      S.error = '노션 서버와 통신하지 못했어요. 잠시 뒤에 다시 시도해 주세요.';
+      S.note = '';
+      return { ok: false, error: S.error };
+    } finally {
+      S.minutesSaving = false;
+      tell();
+    }
+  }
+
   let aiSynced = false, aiChecking = false;
   async function refreshAi(force = false) {
     if (window.claude?.use) return;
     if (store.S.mode != 'api' || !store.S.user) {
       aiSynced = false;
       stopPicklePolling();
-      const had = apiAi.claude || apiAi.gemini || apiAi.gpt || S.claude == 'wait' || S.gemini == 'wait' || S.gpt == 'wait' || S.pickleApi != 'no';
+      const had = apiAi.claude || apiAi.gemini || apiAi.gpt || S.claude == 'wait' || S.gemini == 'wait' || S.gpt == 'wait' || S.pickleApi != 'no' || S.minutesApi != 'no';
       apiAi.claude = apiAi.gemini = apiAi.gpt = false;
-      S.claude = 'no'; S.gemini = 'no'; S.gpt = 'no'; S.relay = 'no'; S.pickleApi = 'no'; S.models = {};
+      S.claude = 'no'; S.gemini = 'no'; S.gpt = 'no'; S.relay = 'no'; S.pickleApi = 'no'; S.minutesApi = 'no'; S.models = {};
       if (had) tell();
       return;
     }
     if (aiChecking || (aiSynced && !force)) return;
     aiChecking = true;
     try {
-      const [res, pRes] = await Promise.all([
+      const [res, pRes, mRes] = await Promise.all([
         fetch('/api/ai', { credentials: 'same-origin', cache: 'no-store' }),
-        fetch('/api/pickle-notion', { credentials: 'same-origin', cache: 'no-store' }).catch(() => null)
+        fetch('/api/pickle-notion', { credentials: 'same-origin', cache: 'no-store' }).catch(() => null),
+        fetch('/api/notion-minutes', { credentials: 'same-origin', cache: 'no-store' }).catch(() => null)
       ]);
       const data = res.ok ? await res.json().catch(() => null) : null;
       const pData = pRes && pRes.ok ? await pRes.json().catch(() => null) : null;
+      const mData = mRes && mRes.ok ? await mRes.json().catch(() => null) : null;
       if (data?.ok && data.providers) {
         apiAi.claude = !!data.providers.claude?.configured;
         apiAi.gemini = !!data.providers.gemini?.configured;
@@ -713,6 +808,7 @@ window.meeting = (() => {
         S.claude = 'no'; S.gemini = 'no'; S.gpt = 'no'; S.models = {};
       }
       S.pickleApi = pData?.ok && pData.configured ? 'on' : 'no';
+      S.minutesApi = mData?.ok && mData.configured ? 'on' : 'no';
       if (S.pickleApi == 'on') {
         startPicklePolling();
         setTimeout(() => pollPickle(false), 400);
@@ -721,7 +817,7 @@ window.meeting = (() => {
       }
     } catch {
       apiAi.claude = apiAi.gemini = apiAi.gpt = false;
-      S.claude = 'no'; S.gemini = 'no'; S.gpt = 'no'; S.pickleApi = 'no';
+      S.claude = 'no'; S.gemini = 'no'; S.gpt = 'no'; S.pickleApi = 'no'; S.minutesApi = 'no';
       stopPicklePolling();
     } finally {
       aiChecking = false;
@@ -737,14 +833,14 @@ window.meeting = (() => {
     if (!window.claude?.use) {
       S.notion = 'no'; S.relay = 'no';
       if (store.S.mode == 'api' && store.S.user) await refreshAi();
-      else { S.claude = 'no'; S.gemini = 'no'; S.gpt = 'no'; S.pickleApi = 'no'; tell(); }
+      else { S.claude = 'no'; S.gemini = 'no'; S.gpt = 'no'; S.pickleApi = 'no'; S.minutesApi = 'no'; tell(); }
       return;
     }
-    S.pickleApi = 'no';
+    S.pickleApi = 'no'; S.minutesApi = 'no';
     try { sample = await window.claude?.use?.('sample') ?? null; } catch { /* stays off */ } S.claude = sample ? 'on' : 'no'; tell();
     try { mcp = await window.claude?.use?.('mcp') ?? null; link = mcp; const l = mcp && await mcp.listTools().catch(() => null); if (l?.servers.some(s => s.server == RELAY)) relay = mcp; if (l?.servers.some(s => s.server == LAW && !s.error)) law = mcp; if (l && !l.servers.some(s => s.server == 'Notion')) mcp = null; } catch { mcp = null; }
     S.relay = relay ? 'on' : 'no'; S.gemini = relay ? 'on' : 'no'; S.gpt = relay ? store.can('meetings') && all().some(m => m.turns.some(t => t.who == 'gpt')) ? 'on' : 'maybe' : 'no'; S.notion = mcp ? 'on' : 'no'; follow(); tell(); catchUp();
   })();
   const leave = id => { if (S.run?.id == id) S.run.stop(); else if (S.busy?.id == id) S.busy.stop(); S.error = S.note = ''; }; // 찌닝 deletes this meeting : nobody goes on talking about it
-  return { S, host, available, hasTools, refreshAi, seeImage, sendPickle, sendPickleRaw, pollPickle, isPicklePending, leave, revise, words: mine, drop, back, alone: m => !!m.page || !old(m), URL, PAGE, urlOf, nameOf, NAME, HINT, solo, think, canSearch, canSee, checkLaw, articled, law: askLaw, put, follow, on: f => ears.push(f), all, latest, rounds, turn, mark, waiting, missing, start, more, askOne, retryOne, sum, plan, ROUNDS, record, look, show, openDoor, doorOf, outside, isWriting: () => writing, test: { safe, section, compose, parsePickleRef } };
+  return { S, host, available, hasTools, refreshAi, seeImage, sendPickle, sendPickleRaw, pollPickle, isPicklePending, saveMinutesToNotion, minutesPlainText, leave, revise, words: mine, drop, back, alone: m => !!m.page || !old(m), URL, PAGE, urlOf, nameOf, NAME, HINT, solo, think, canSearch, canSee, checkLaw, articled, law: askLaw, put, follow, on: f => ears.push(f), all, latest, rounds, turn, mark, waiting, missing, start, more, askOne, retryOne, sum, plan, ROUNDS, record, look, show, openDoor, doorOf, outside, isWriting: () => writing, test: { safe, section, compose, parsePickleRef } };
 })();

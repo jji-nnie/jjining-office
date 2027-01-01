@@ -1328,8 +1328,14 @@
           if (sent) { S.mine = me.value = ''; me.blur(); }
         });
       };
-      const end = btn('정리하기', () => { const m = M.latest(); if (m) M.sum(m); }), again = btn('노션에 다시 적기', () => { const m = M.latest(), x = m && M.missing(m); if (x) M.record(m.id, ...x, true); }); const hand = el('div', { hidden: true });
-      const tools = el('div', { className: 'row wrap' }, end, again); const plan = el('div'), halt = btn('회의 멈추기', () => M.S.run?.stop(), 'btn hot'); const pen = editor(), fixTopic = btn('주제 고치기', () => { const m = M.latest(); if (m) pen.open(m, 't1'); }), del = wipe(M.latest, null, fixTopic); box.append(ext, f, plan, seats, info, halt, title, del, pen, ul, flow, missBar, pickleBar, hand, askPick, say2, tools, sum, mineBox('words'));
+      const end = btn('정리하기', () => { const m = M.latest(); if (m) M.sum(m); }), again = btn('노션에 다시 적기', () => { const m = M.latest(), x = m && M.missing(m); if (x) M.record(m.id, ...x, true); });
+      const saveSub = btn('노션에 하위 페이지로 저장', () => {
+        const m = M.latest(); if (!m) return;
+        guard(M.minutesPlainText(m), saveSub, async (_, ok) => { await M.saveMinutesToNotion(m, ok); });
+      });
+      const savedCard = el('div', { className: 'notion-saved', hidden: true });
+      const hand = el('div', { hidden: true });
+      const tools = el('div', { className: 'row wrap' }, end, saveSub, again); const plan = el('div'), halt = btn('회의 멈추기', () => M.S.run?.stop(), 'btn hot'); const pen = editor(), fixTopic = btn('주제 고치기', () => { const m = M.latest(); if (m) pen.open(m, 't1'); }), del = wipe(M.latest, null, fixTopic); box.append(ext, f, plan, seats, info, halt, title, del, pen, ul, flow, missBar, pickleBar, hand, askPick, say2, tools, savedCard, sum, mineBox('words'));
       return why => {
         const msg = aiNotice(); ext.hidden = !msg; ext.textContent = msg;
         const lead = M.host?.() || '', avail = M.available?.() ?? [], b = M.S.busy ?? M.S.run, m = M.latest(), on = !!lead && store.can('meetings');
@@ -1346,7 +1352,7 @@
         const pickleOn = M.S.notion == 'on' || M.S.pickleApi == 'on';
         seats.replaceChildren(...[['claude', '클로드', { wait: '오는 중', on: '참석', no: '연결 전' }[M.S.claude], M.S.claude == 'on'], ['gemini', '제미나이', { wait: '오는 중', on: '참석', no: '연결 전' }[M.S.gemini], M.S.gemini == 'on'], ['gpt', '챗GPT', { wait: '오는 중', on: '참석', maybe: '초대 중', no: '연결 전' }[M.S.gpt], M.S.gpt == 'on'], ['pickle', '피클', pickleStatus, pickleOn], ['bird', '버드', { wait: '오는 중', on: '부르면 참석', no: '자리 비움' }[M.S.relay], M.S.relay == 'on']].map(([k, n, s, yes]) => el('li', { className: yes ? 'on' : '' }, el('a', { href: window.facts.HOMES[k], target: '_blank', rel: 'noopener', title: n + ' 열기' }, el('img', { src: `./${k}.png`, alt: '' }), el('b', { textContent: n }), el('span', { textContent: s })))));
         info.textContent = waitText('meetings') || M.S.error || (run ? `${run.of}바퀴 중 ${run.at}바퀴째 이야기하는 중이에요. 끝날 때까지 이 화면을 열어 두세요.` : '') || M.S.note || (msg ? '' : !lead ? '연결된 AI 비서가 아직 없어요.' : m ? '' : M.S.notion == 'on' ? '주제를 적고 회의 시작을 누르면 비서들이 차례로 이야기하고, 노션 회의록에도 적어 둬요.' : M.S.pickleApi == 'on' ? '주제를 적고 회의 시작을 누르면 연결된 비서들이 차례로 이야기해요. 피클은 노션 5분 대기 연동으로 요청할 수 있어요.' : '주제를 적고 회의 시작을 누르면 연결된 비서들이 차례로 이야기해요.');
-        for (const e of [title, del, ul, say2, tools]) e.hidden = !m; handCard(hand, handsOf(m)); del.check(m); pen.check(m); fixTopic.disabled = !store.can('meetings'); if (!m) { flow.replaceChildren(); missBar.hidden = true; pickleBar.hidden = true; askPick.hidden = true; return; }
+        for (const e of [title, del, ul, say2, tools]) e.hidden = !m; handCard(hand, handsOf(m)); del.check(m); pen.check(m); fixTopic.disabled = !store.can('meetings'); if (!m) { flow.replaceChildren(); missBar.hidden = true; pickleBar.hidden = true; askPick.hidden = true; savedCard.hidden = true; return; }
         const activeLead = lead || 'claude', r = M.rounds(m), target = getTarget();
         title.textContent = m.topic;
         words(m, ul, pen, { busy: !!b, onRetry: (who, round) => { const cur = M.latest(); if (cur) M.retryOne(cur, who, round); } });
@@ -1401,6 +1407,21 @@
             : `${M.NAME[target]}에게 묻기`;
         more.disabled = target == 'pickle' ? (M.S.pickleBusy || !store.can('meetings')) : (!on || !!b);
         end.hidden = !m.turns.some(t => !t.error && ['claude', 'gemini', 'gpt'].includes(t.who));
+        saveSub.hidden = M.S.minutesApi != 'on';
+        saveSub.disabled = !!b || !!M.S.minutesSaving || !store.can('meetings');
+        saveSub.textContent = M.S.minutesSaving ? '노션 저장 중…' : '노션에 하위 페이지로 저장';
+        const sub = m.notionSubpage;
+        if (sub?.title) {
+          savedCard.hidden = false;
+          savedCard.replaceChildren(
+            el('span', { textContent: '노션 하위 페이지 :' }),
+            el('b', { textContent: sub.title }),
+            ...(sub.url ? [link(sub.url, '노션에서 열기')] : [])
+          );
+        } else {
+          savedCard.hidden = true;
+          savedCard.replaceChildren();
+        }
         const x = M.missing(m); again.hidden = !x || !!b || M.isWriting() || M.S.notion != 'on'; flow.replaceChildren(...(M.S.busy?.id == m.id ? [row(b.who, b.text || '생각하는 중이에요…', b.kind == 'sum' ? '회의를 정리하는 중' : '', btn(b.who != activeLead ? '건너뛰기' : '멈추기', () => b.who == activeLead && M.S.run ? M.S.run.stop() : b.stop()))] : [])); sum.replaceChildren(...summary(m));
       };
     }],
@@ -1410,9 +1431,33 @@
     log: ['회의록', ['meetings', 'meeting'], box => {
       const info = el('p', { className: 'empty', role: 'status' }), w = el('div'), seen = () => M.all().find(x => x.id == S.view), pen = editor(), wipeLog = wipe(seen, () => { S.view = ''; live.draw(); }, btn('주제 고치기', () => { const m = seen(); if (m) pen.open(m, 't1'); })); box.append(info, pen, w);
       return why => {
-        if (why == 'text') return; const all = M.all(); wipeLog.check(seen()); pen.check(seen()); const m = all.find(x => x.id == S.view), who = x => [...new Set(x.turns.filter(t => !t.error).map(t => M.NAME[t.who]))].join(', ') || '아직 답 없음'; info.textContent = waitText('meetings') || (all.length ? '' : '아직 회의록이 없어요. 회의를 시작하면 여기에 남아요.');
-        if (m) { const ul = el('ul'); words(m, ul, pen); w.replaceChildren(btn('‹ 목록으로', () => { S.view = ''; live.draw(); }), el('h3', { textContent: m.topic }), small(m.tag), wipeLog, ...summary(m), el('h3', { textContent: '대화' }), ul, small(link(M.urlOf(m), '노션에서 보기'))); return; }
-        w.replaceChildren(el('ul', {}, ...all.map(x => el('li', {}, el('button', { type: 'button', className: 'note', onclick: () => { S.view = x.id; live.draw(); $('body').scrollTop = 0; } }, el('span', { textContent: x.tag }), el('b', { textContent: x.topic }), el('small', { textContent: who(x) + (Object.keys(x.sums ?? {}).length ? ', 정리함' : '') }))))), ...moreBtn('meetings'), small(link(M.URL, '노션 회의록 열기')));
+        if (why == 'text') return; const all = M.all(); wipeLog.check(seen()); pen.check(seen()); const m = all.find(x => x.id == S.view), who = x => [...new Set(x.turns.filter(t => !t.error).map(t => M.NAME[t.who]))].join(', ') || '아직 답 없음'; info.textContent = waitText('meetings') || M.S.error || M.S.note || (all.length ? '' : '아직 회의록이 없어요. 회의를 시작하면 여기에 남아요.');
+        if (m) {
+          const ul = el('ul'); words(m, ul, pen);
+          const saveLogBtn = btn(M.S.minutesSaving ? '노션 저장 중…' : '노션에 하위 페이지로 저장', () => {
+            const cur = seen(); if (!cur) return;
+            guard(M.minutesPlainText(cur), saveLogBtn, async (_, ok) => { await M.saveMinutesToNotion(cur, ok); });
+          });
+          saveLogBtn.disabled = !!M.S.minutesSaving || !store.can('meetings');
+          const sub = m.notionSubpage;
+          const savedNode = sub?.title
+            ? [el('div', { className: 'notion-saved' }, el('span', { textContent: '노션 하위 페이지 :' }), el('b', { textContent: sub.title }), ...(sub.url ? [link(sub.url, '노션에서 열기')] : []))]
+            : [];
+          w.replaceChildren(
+            btn('‹ 목록으로', () => { S.view = ''; live.draw(); }),
+            el('h3', { textContent: m.topic }),
+            small(m.tag),
+            wipeLog,
+            ...(M.S.minutesApi == 'on' ? [el('div', { className: 'row wrap', style: 'margin:8px 0' }, saveLogBtn)] : []),
+            ...savedNode,
+            ...summary(m),
+            el('h3', { textContent: '대화' }),
+            ul,
+            small(link(M.urlOf(m), sub?.title ? `노션에서 보기 (${sub.title})` : '노션에서 보기'))
+          );
+          return;
+        }
+        w.replaceChildren(el('ul', {}, ...all.map(x => el('li', {}, el('button', { type: 'button', className: 'note', onclick: () => { S.view = x.id; live.draw(); $('body').scrollTop = 0; } }, el('span', { textContent: x.tag }), el('b', { textContent: x.topic }), el('small', { textContent: who(x) + (Object.keys(x.sums ?? {}).length ? ', 정리함' : '') + (x.notionSubpage?.title ? ` · 노션 ${x.notionSubpage.title.split(' ')[0]}` : '') }))))), ...moreBtn('meetings'), small(link(M.URL, '노션 회의록 열기')));
       };
     }],
     study: ['공부 시간', ['study'], box => {
@@ -2023,12 +2068,12 @@
   });
   store.on(name => { if (name == 'jobs') badge(); });
   G.on((why, x) => { if (why == 'came') { if (!(sheet.open && S.tab == 'team' && S.view == x.id)) say('함께 만든 결과물이 나왔어요.', '결과 보기', () => { open('team'); S.view = x.id; live.draw(); }); return; } if (sheet.open && S.tab == 'team') live.draw(why); });
-  M.on((why, x) => { if (why == 'pickle_done') say(`피클 결과 ${x?.count || 1}건을 오피스에 반영했어요.`); if (why != 'text') header(); if (sheet.open && live?.deps.includes('meeting')) live.draw(why); });
+  M.on((why, x) => { if (why == 'pickle_done') say(`피클 결과 ${x?.count || 1}건을 오피스에 반영했어요.`); if (why == 'minutes_saved') say(`노션 하위 페이지 "${x?.title || 'AI 회의록'}"로 저장했어요.`, x?.url ? '열기' : '', x?.url || ''); if (why != 'text') header(); if (sheet.open && live?.deps.includes('meeting')) live.draw(why); });
   const close = () => { saveMemo(); sheet.close(); }; $('close').onclick = close; sheet.addEventListener('close', () => { saveMemo(); document.body.append(toast, bell, $('guard')); $('guard').hidden = true; }); sheet.onclick = e => { if (e.target == sheet && e.clientY < sheet.getBoundingClientRect().top) close(); };
   for (const [k, [name, color, tabs, svg]] of Object.entries(ROOMS)) if (svg) { const b = el('button', { type: 'button', id: 'go-' + k, innerHTML: svg }); b.append(name); b.style.setProperty('--b', color); b.onclick = () => window.office?.visit(tabs[0]) ?? open(tabs[0]); $('nav').append(b); }
   // money that runs out is told by a small mark on the AI 회의 button, not by a sign in the picture
   const alarm = () => { const n = window.care.news(), b = $('go-meet'); if (!b) return; let e = b.querySelector('.badge'); if (!n) return e?.remove(); if (!e) b.append(e = el('span', { className: 'badge', textContent: '!' })); e.ariaLabel = e.title = n.text; }; alarm(); store.on(n => { if (['home', 'meetings', 'jobs', 'team', 'status'].includes(n)) alarm(); }); setInterval(alarm, 6e5);
-  let appMeta = { version: 'v2027-20', cacheName: 'jjining-office-v2027-20', updatedAtKst: '' }, appMetaLoaded = false;
+  let appMeta = { version: 'v2027-21', cacheName: 'jjining-office-v2027-21', updatedAtKst: '' }, appMetaLoaded = false;
   function applyAppVer() {
     const badge = $('app-ver');
     if (badge && appMeta.version) badge.textContent = appMeta.version;

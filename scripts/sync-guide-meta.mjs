@@ -64,6 +64,7 @@ function formatKstNow() {
 function toFriendlyKorean(subject) {
   const s = String(subject || '').trim();
   const rules = [
+    [/notion-minutes|subpage|하위 페이지/i, 'AI 회의와 회의록 화면에서 [노션에 하위 페이지로 저장]을 누르면 "01] 날짜 주제명" 규칙으로 새 하위 페이지가 자동 번호와 함께 저장돼요.'],
     [/pickle.*notion|mailbox|노션.*우체통|피클.*비동기/i, 'AI 회의와 함께 만들기에서 피클에게 노션 5분 대기 연동으로 바로 요청을 보내고, 완료된 답변을 자동으로 받아 볼 수 있어요.'],
     [/single-assistant|askOne|retryOne|단독.*묻기|다시 묻기/i, 'AI 회의 하단에서 전체 또는 특정 비서(클로드·제미나이·챗GPT)만 골라 단독으로 묻고, 말풍선·빠진 비서 줄에서 바로 [다시 묻기]를 누를 수 있어요.'],
     [/gemini.*silent|error.*bubble|제미나이.*발언/i, 'AI 회의에서 제미나이가 최신 모델로 안정적으로 발언하고, 비서 호출 오류 시 해당 말풍선에 짧은 안내가 바로 뜨도록 고쳤어요.'],
