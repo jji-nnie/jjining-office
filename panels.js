@@ -1414,6 +1414,7 @@
         ];
         if (pickOpts.length > 1) {
           askPick.hidden = false;
+          askPick.style.setProperty('--n', String(pickOpts.length));
           askPick.replaceChildren(...pickOpts.map(([k, label]) => {
             const c = btn(label, () => { S.askWho = k; live?.draw(); }, 'chip');
             c.ariaPressed = String(target == k);
@@ -2096,7 +2097,7 @@
   for (const [k, [name, color, tabs, svg]] of Object.entries(ROOMS)) if (svg) { const b = el('button', { type: 'button', id: 'go-' + k, innerHTML: svg }); b.append(name); b.style.setProperty('--b', color); b.onclick = () => window.office?.visit(tabs[0]) ?? open(tabs[0]); $('nav').append(b); }
   // money that runs out is told by a small mark on the AI 회의 button, not by a sign in the picture
   const alarm = () => { const n = window.care.news(), b = $('go-meet'); if (!b) return; let e = b.querySelector('.badge'); if (!n) return e?.remove(); if (!e) b.append(e = el('span', { className: 'badge', textContent: '!' })); e.ariaLabel = e.title = n.text; }; alarm(); store.on(n => { if (['home', 'meetings', 'jobs', 'team', 'status'].includes(n)) alarm(); }); setInterval(alarm, 6e5);
-  let appMeta = { version: 'v2027-23', cacheName: 'jjining-office-v2027-23', updatedAtKst: '' }, appMetaLoaded = false;
+  let appMeta = { version: 'v2027-24', cacheName: 'jjining-office-v2027-24', updatedAtKst: '' }, appMetaLoaded = false;
   function applyAppVer() {
     const badge = $('app-ver');
     if (badge && appMeta.version) badge.textContent = appMeta.version;
