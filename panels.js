@@ -738,9 +738,19 @@
   // ---- meeting
   const FACE = { claude: 'claude', gemini: 'gemini', gpt: 'gpt', bird: 'bird', pickle: 'pickle', me: 'jjining' };
   const row = (who, text, from, ...more) => el('li', { className: 'talk ' + who }, el('img', { src: `./${FACE[who]}.png`, alt: '' }), el('b', {}, M.NAME[who], ...(from ? [el('small', { textContent: from })] : [])), el('div', { className: 'words' }, ...(text == null ? [] : [el('p', { textContent: text })]), ...more));
-  function words(m, ul, pen) {
-    const out = m.turns.map(t => {
-      const li = row(t.who, t.text, t.error ? '응답 실패' : t.who == 'pickle' ? '노션에 쓴 진짜 의견' : '', ...(t.who == 'me' && t.text ? [btn('내 말 고치기', () => pen.open(m, 'm' + t.round))] : []));
+  function words(m, ul, pen, opts = {}) {
+    const canRetry = typeof opts.onRetry == 'function', avail = new Set(M.available?.() ?? []);
+    const lastIdx = {};
+    if (canRetry) m.turns.forEach((t, idx) => { if (avail.has(t.who)) lastIdx[t.who] = idx; });
+    const out = m.turns.map((t, idx) => {
+      const extras = [];
+      if (t.who == 'me' && t.text) extras.push(btn('내 말 고치기', () => pen.open(m, 'm' + t.round)));
+      if (canRetry && avail.has(t.who) && (t.error || lastIdx[t.who] == idx)) {
+        const rb = btn('다시 묻기', () => opts.onRetry(t.who, t.round), 'btn mini');
+        rb.disabled = !!opts.busy || !store.can('meetings');
+        extras.push(rb);
+      }
+      const li = row(t.who, t.text, t.error ? '응답 실패' : t.who == 'pickle' ? '노션에 쓴 진짜 의견' : '', ...extras);
       if (t.error) li.classList.add('err');
       return li;
     }); if (M.waiting(m)) out.push(row('pickle', '아직 피클이 노션에 답을 쓰지 않았어요. 피클이 쓰면 저절로 여기에 떠요. 급하면 전달 카드의 문장을 피클에게 보내 주세요.', '', Object.assign(btn(M.S.looking ? '보는 중…' : '노션 다시 읽기', M.look), { disabled: M.S.looking || M.S.notion != 'on' })));
@@ -1249,13 +1259,22 @@
     meet: ['회의', ['meetings', 'meeting'], box => {
       const ext = el('div', { className: 'banner', hidden: true }), i = line('topic', '오늘의 고민이나 주제', 'topic', 300), go = el('button', { className: 'btn hot', textContent: '회의 시작' }), f = el('form', { className: 'row' }, i, go), seats = el('ul', { className: 'seats' }), info = el('p', { className: 'small', role: 'status' });
       f.onsubmit = e => { e.preventDefault(); if (i.value.trim()) guard(i.value.trim(), i, (x, ok) => { if (M.start(x, ok)) { S.topic = i.value = ''; i.blur(); } }); };
-      const title = el('h3'), ul = el('ul'), flow = el('ul'), sum = el('div'), me = line('mine', '찌닝도 한마디 (비워도 돼요)', 'mine', 1000), more = el('button', { className: 'btn hot' });
-      const say2 = el('form', { className: 'row' }, me, more); say2.onsubmit = e => { e.preventDefault(); guard(me.value.trim(), me, (x, ok) => { const m = M.latest(); if (m && M.more(m, x, ok)) { S.mine = me.value = ''; me.blur(); } }); };
+      const title = el('h3'), ul = el('ul'), flow = el('ul'), missBar = el('div', { className: 'retry-row', hidden: true }), askPick = el('div', { className: 'ask-pick', hidden: true }), sum = el('div'), me = line('mine', '찌닝도 한마디 (비워도 돼요)', 'mine', 1000), more = el('button', { className: 'btn hot' });
+      const getTarget = () => { const av = M.available?.() ?? []; return S.askWho && S.askWho != 'all' && av.includes(S.askWho) ? S.askWho : 'all'; };
+      const say2 = el('form', { className: 'row' }, me, more);
+      say2.onsubmit = e => {
+        e.preventDefault();
+        guard(me.value.trim(), me, (x, ok) => {
+          const m = M.latest(), target = getTarget();
+          const sent = m && (target == 'all' ? M.more(m, x, ok) : M.askOne(m, target, x, ok));
+          if (sent) { S.mine = me.value = ''; me.blur(); }
+        });
+      };
       const end = btn('정리하기', () => { const m = M.latest(); if (m) M.sum(m); }), again = btn('노션에 다시 적기', () => { const m = M.latest(), x = m && M.missing(m); if (x) M.record(m.id, ...x, true); }); const hand = el('div', { hidden: true });
-      const tools = el('div', { className: 'row wrap' }, end, again); const plan = el('div'), halt = btn('회의 멈추기', () => M.S.run?.stop(), 'btn hot'); const pen = editor(), fixTopic = btn('주제 고치기', () => { const m = M.latest(); if (m) pen.open(m, 't1'); }), del = wipe(M.latest, null, fixTopic); box.append(ext, f, plan, seats, info, halt, title, del, pen, ul, flow, hand, say2, tools, sum, mineBox('words'));
+      const tools = el('div', { className: 'row wrap' }, end, again); const plan = el('div'), halt = btn('회의 멈추기', () => M.S.run?.stop(), 'btn hot'); const pen = editor(), fixTopic = btn('주제 고치기', () => { const m = M.latest(); if (m) pen.open(m, 't1'); }), del = wipe(M.latest, null, fixTopic); box.append(ext, f, plan, seats, info, halt, title, del, pen, ul, flow, missBar, hand, askPick, say2, tools, sum, mineBox('words'));
       return why => {
         const msg = aiNotice(); ext.hidden = !msg; ext.textContent = msg;
-        const lead = M.host?.() || '', b = M.S.busy ?? M.S.run, m = M.latest(), on = !!lead && store.can('meetings');
+        const lead = M.host?.() || '', avail = M.available?.() ?? [], b = M.S.busy ?? M.S.run, m = M.latest(), on = !!lead && store.can('meetings');
         if (why == 'text' && flow.firstChild) { flow.querySelector('p').textContent = b?.text || '생각하는 중이에요…'; return; }
         const run = M.S.run, n = M.S.plan.n; halt.hidden = !run; halt.disabled = !!run?.stopped; halt.textContent = run?.stopped ? '멈추는 중…' : '회의 멈추기';
         if (plan.dataset.k != JSON.stringify([M.S.plan, lead, M.S.claude, M.S.gemini, M.S.gpt, !!run])) {
@@ -1267,8 +1286,38 @@
         go.disabled = !on || !!b; more.disabled = end.disabled = !on || !!b; i.disabled = me.disabled = !store.can('meetings');
         seats.replaceChildren(...[['claude', '클로드', { wait: '오는 중', on: '참석', no: '연결 전' }[M.S.claude], M.S.claude == 'on'], ['gemini', '제미나이', { wait: '오는 중', on: '참석', no: '연결 전' }[M.S.gemini], M.S.gemini == 'on'], ['gpt', '챗GPT', { wait: '오는 중', on: '참석', maybe: '초대 중', no: '연결 전' }[M.S.gpt], M.S.gpt == 'on'], ['pickle', '피클', { wait: '오는 중', on: '노션으로 참석', no: '연결 전' }[M.S.notion], M.S.notion == 'on'], ['bird', '버드', { wait: '오는 중', on: '부르면 참석', no: '자리 비움' }[M.S.relay], M.S.relay == 'on']].map(([k, n, s, yes]) => el('li', { className: yes ? 'on' : '' }, el('a', { href: window.facts.HOMES[k], target: '_blank', rel: 'noopener', title: n + ' 열기' }, el('img', { src: `./${k}.png`, alt: '' }), el('b', { textContent: n }), el('span', { textContent: s })))));
         info.textContent = waitText('meetings') || M.S.error || (run ? `${run.of}바퀴 중 ${run.at}바퀴째 이야기하는 중이에요. 끝날 때까지 이 화면을 열어 두세요.` : '') || M.S.note || (msg ? '' : !lead ? '연결된 AI 비서가 아직 없어요.' : m ? '' : M.S.notion == 'on' ? '주제를 적고 회의 시작을 누르면 비서들이 차례로 이야기하고, 노션 회의록에도 적어 둬요.' : '주제를 적고 회의 시작을 누르면 연결된 비서들이 차례로 이야기해요.');
-        for (const e of [title, del, ul, say2, tools]) e.hidden = !m; handCard(hand, handsOf(m)); del.check(m); pen.check(m); fixTopic.disabled = !store.can('meetings'); if (!m) { flow.replaceChildren(); return; }
-        const activeLead = lead || 'claude', r = M.rounds(m), spoke = !!M.turn(m, activeLead, r) || ['claude', 'gemini', 'gpt'].some(w => !!M.turn(m, w, r)); title.textContent = m.topic; words(m, ul, pen); more.textContent = spoke ? (n > 1 ? n + '바퀴 더' : '한 바퀴 더') : `${M.NAME[activeLead]}에게 묻기`; end.hidden = !m.turns.some(t => !t.error && ['claude', 'gemini', 'gpt'].includes(t.who));
+        for (const e of [title, del, ul, say2, tools]) e.hidden = !m; handCard(hand, handsOf(m)); del.check(m); pen.check(m); fixTopic.disabled = !store.can('meetings'); if (!m) { flow.replaceChildren(); missBar.hidden = true; askPick.hidden = true; return; }
+        const activeLead = lead || 'claude', r = M.rounds(m), target = getTarget();
+        title.textContent = m.topic;
+        words(m, ul, pen, { busy: !!b, onRetry: (who, round) => { const cur = M.latest(); if (cur) M.retryOne(cur, who, round); } });
+        // 발언이 누락된(아직 이번 바퀴에 답하지 않았고 오류 말풍선도 없는) 참석 비서 빠른 호출 바
+        const missingNow = avail.filter(w => !M.turn(m, w, r) && !m.turns.some(t => t.who == w && t.round == r && t.error));
+        if (!b && missingNow.length && m.turns.length) {
+          missBar.hidden = false;
+          missBar.replaceChildren(
+            el('small', { textContent: '아직 답하지 않은 비서 :' }),
+            ...missingNow.map(w => { const rb = btn(`${M.NAME[w]} 다시 묻기`, () => { const cur = M.latest(); if (cur) M.retryOne(cur, w, r); }, 'btn mini'); rb.disabled = !store.can('meetings'); return rb; })
+          );
+        } else {
+          missBar.hidden = true;
+        }
+        // 누구에게 물을지 고르는 버튼 줄 (전체 / 클로드 / 제미나이 / 챗GPT)
+        if (avail.length > 1) {
+          askPick.hidden = false;
+          const opts = [['all', '전체'], ...avail.map(w => [w, M.NAME[w]])];
+          askPick.replaceChildren(...opts.map(([k, label]) => {
+            const c = btn(label, () => { S.askWho = k; live?.draw(); }, 'chip');
+            c.ariaPressed = String(target == k);
+            c.disabled = !on || !!b;
+            return c;
+          }));
+        } else {
+          askPick.hidden = true;
+        }
+        more.textContent = target == 'all'
+          ? (n > 1 ? `전체에게 묻기 (${n}바퀴)` : '전체에게 묻기')
+          : `${M.NAME[target]}에게 묻기`;
+        end.hidden = !m.turns.some(t => !t.error && ['claude', 'gemini', 'gpt'].includes(t.who));
         const x = M.missing(m); again.hidden = !x || !!b || M.isWriting() || M.S.notion != 'on'; flow.replaceChildren(...(M.S.busy?.id == m.id ? [row(b.who, b.text || '생각하는 중이에요…', b.kind == 'sum' ? '회의를 정리하는 중' : '', btn(b.who != activeLead ? '건너뛰기' : '멈추기', () => b.who == activeLead && M.S.run ? M.S.run.stop() : b.stop()))] : [])); sum.replaceChildren(...summary(m));
       };
     }],
@@ -1781,7 +1830,7 @@
       );
       box.append(infoCard, openGuide, btnRow, toc, small('실제 화면 그림과 흐름도가 함께 담겨 있어요. 인쇄 창에서 "PDF로 저장"을 누르면 그림이 잘리지 않게 깔끔하게 보관할 수 있어요.'));
       const draw = () => {
-        const v = appMeta.version || 'v2027-18';
+        const v = appMeta.version || 'v2027-19';
         const u = appMeta.updatedAtKst || '최신 기준';
         infoCard.replaceChildren(
           el('h4', {}, '찌닝 오피스 사용자 매뉴얼 ', el('span', { className: 'gbadge', textContent: v })),
@@ -1896,7 +1945,7 @@
   for (const [k, [name, color, tabs, svg]] of Object.entries(ROOMS)) if (svg) { const b = el('button', { type: 'button', id: 'go-' + k, innerHTML: svg }); b.append(name); b.style.setProperty('--b', color); b.onclick = () => window.office?.visit(tabs[0]) ?? open(tabs[0]); $('nav').append(b); }
   // money that runs out is told by a small mark on the AI 회의 button, not by a sign in the picture
   const alarm = () => { const n = window.care.news(), b = $('go-meet'); if (!b) return; let e = b.querySelector('.badge'); if (!n) return e?.remove(); if (!e) b.append(e = el('span', { className: 'badge', textContent: '!' })); e.ariaLabel = e.title = n.text; }; alarm(); store.on(n => { if (['home', 'meetings', 'jobs', 'team', 'status'].includes(n)) alarm(); }); setInterval(alarm, 6e5);
-  let appMeta = { version: 'v2027-18', cacheName: 'jjining-office-v2027-18', updatedAtKst: '' }, appMetaLoaded = false;
+  let appMeta = { version: 'v2027-19', cacheName: 'jjining-office-v2027-19', updatedAtKst: '' }, appMetaLoaded = false;
   function applyAppVer() {
     const badge = $('app-ver');
     if (badge && appMeta.version) badge.textContent = appMeta.version;
