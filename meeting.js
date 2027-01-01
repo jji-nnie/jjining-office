@@ -5,7 +5,7 @@ window.meeting = (() => {
   // PAGE is used like a folder : every topic gets a page of its own in it, "1] 2026.12.29 주제 …". What was written before that (12/28) stays on PAGE itself
   const RELAY = 'jjining relay', LAW = '법령(Korean law)'; // the connectors' names in claude.ai
   const ROUNDS = [1, 2, 3, 5];
-  const S = { claude: 'wait', notion: 'wait', gemini: 'wait', gpt: 'wait', relay: 'no', models: {}, busy: null, run: null, plan: { n: 3, off: [] }, error: '', note: '', looking: false }, ears = [];
+  const S = { claude: 'wait', notion: 'wait', pickleApi: 'wait', pickleBusy: false, picklePolling: false, gemini: 'wait', gpt: 'wait', relay: 'no', models: {}, busy: null, run: null, plan: { n: 3, off: [] }, error: '', note: '', looking: false }, ears = [];
   const apiAi = { claude: false, gemini: false, gpt: false };
   try { const p = JSON.parse(localStorage['office-talk']); if (ROUNDS.includes(p.n) && Array.isArray(p.off)) S.plan = { n: p.n, off: p.off.filter(w => w == 'gemini' || w == 'gpt') }; } catch { /* first visit */ }
   const plan = part => { Object.assign(S.plan, part); try { localStorage['office-talk'] = JSON.stringify(S.plan); } catch { /* only for this visit */ } tell(); };
@@ -20,6 +20,7 @@ window.meeting = (() => {
   const rounds = m => Math.max(1, ...m.turns.map(t => t.round));
   const unasked = (m, r = rounds(m)) => !!m.notion?.['o' + r] && !m.notion['q' + r]; // written while the meeting went on, so 피클 has no place to answer yet
   const waiting = m => { const r = rounds(m); return !!m.notion?.['r' + r] && !unasked(m) && !turn(m, 'pickle', r); };
+  const isPicklePending = m => ['대기', '처리중'].includes(m?.pickleJob?.status);
   const NAME = { me: '찌닝', claude: '클로드', gemini: '제미나이', gpt: '챗GPT', pickle: '피클', bird: '버드' };
 
   // the pixel room says what is really going on
@@ -30,7 +31,7 @@ window.meeting = (() => {
     const desk = !S.busy && (window.team?.bubble() ?? window.jobs?.bubble()); if (desk) for (const w of ['claude', 'gemini', 'gpt']) window.scene?.say(w, w == desk[0] ? desk[1] : '');
     const bird = m && doorOf(m) && (turn(m, 'bird', r) ? '의견 냈어요' : '불러 주세요'), last = m?.turns.findLast(t => t.round == r && 'bird pickle'.includes(t.who))?.who;
     window.scene?.say('bird', last != 'pickle' && bird || ''); if (last != 'pickle' && bird) return window.scene?.say('pickle', ''); // again one bubble for two neighbours
-    window.scene?.say('pickle', m && turn(m, 'pickle', r) ? '의견 적었어요' : m && waiting(m) ? '노션 볼게요' : '');
+    window.scene?.say('pickle', m && turn(m, 'pickle', r) ? '의견 적었어요' : isPicklePending(m) ? '노션 처리 중' : m && waiting(m) ? '노션 볼게요' : '');
   }
 
   const doorOf = m => m.doors?.['r' + rounds(m)];
@@ -439,22 +440,261 @@ window.meeting = (() => {
     if (d && !knock) { const r = rounds(m); knock = { id: d }; knock.stop = relay.watchTool(RELAY, 'door_read', { id: d }, ev => { if (ev.type == 'data' && store.can('meetings')) heard(m.id, r, ev.result); }, { refetchInterval: 20000, cache: { staleTime: 0 } }); }
   }
 
+  // ---- 피클 노션 DB 중간 우체통 (/api/pickle-notion) : 보안 마스킹 전송 + 15초/포커스 자동 결과 반영
+  const PICKLE_POLL_MS = 15000, PICKLE_FOCUS_DEBOUNCE = 2000;
+  let pickleTimer = null, pickleInitPolled = false, pickleLastPoll = 0, pickleListenersBound = false;
+
+  function parsePickleRef(sourceUrl) {
+    try {
+      const u = new URL(String(sourceUrl || ''));
+      const ref = u.searchParams.get('pickle_ref') || '';
+      const mMeet = /^meet:([^:]+):r(\d+)$/.exec(ref);
+      if (mMeet) return { kind: 'meet', id: mMeet[1], round: Math.max(1, parseInt(mMeet[2], 10) || 1) };
+      const mTeam = /^team:(.+)$/.exec(ref);
+      if (mTeam) return { kind: 'team', id: mTeam[1] };
+    } catch { /* ignore */ }
+    return null;
+  }
+  function buildPickleSourceUrl(refKey) {
+    if (!refKey) return '';
+    const base = /^https?:$/.test(location.protocol) ? location.origin : 'https://jjining-office.vercel.app';
+    return `${base}/?pickle_ref=${encodeURIComponent(refKey)}`;
+  }
+  function sanitizeForPickle(text) {
+    const raw = String(text || '').trim();
+    const blocked = window.shield?.noGo?.(raw);
+    if (blocked) throw { told: blocked };
+    return window.shield?.mask ? window.shield.mask(raw) : raw;
+  }
+  async function sendPickleRaw({ title, request, target = '피클', refKey = '' }) {
+    if (S.pickleApi != 'on') throw { told: '피클 노션 우체통이 아직 연결되지 않았어요.' };
+    const safeTitle = sanitizeForPickle(title || '찌닝 오피스 요청').slice(0, 200);
+    const safeRequest = sanitizeForPickle(request);
+    if (!safeRequest) throw { told: '피클에게 보낼 내용을 적어 주세요.' };
+    const res = await fetch('/api/pickle-notion', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: safeTitle,
+        request: safeRequest,
+        target,
+        sourceUrl: buildPickleSourceUrl(refKey)
+      })
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.ok) {
+      if (res.status == 401) throw { told: '로그인이 필요해요. 비밀번호를 입력해 로그인한 뒤 다시 이용해 주세요.' };
+      throw { told: data?.error || '피클 노션 우체통에 요청을 보내지 못했어요.' };
+    }
+    return data;
+  }
+  async function sendPickle(m, extraText = '', ok) {
+    if (!m || S.pickleBusy || S.pickleApi != 'on' || !store.can('meetings')) return false;
+    const extra = String(extraText || '').trim();
+    if (extra && window.shield?.stop?.(extra, ok)) return false;
+    let r = rounds(m);
+    if (extra || turn(m, 'pickle', r)) r++;
+    if (extra) {
+      const cur = store.get('meetings', m.id);
+      if (cur) store.edit('meetings', m.id, { turns: [...cur.turns, { who: 'me', round: r, text: extra }] });
+    }
+    const fresh = store.get('meetings', m.id) || m;
+    const reqBody = `${script(fresh)}\n\n${extra ? `추가 요청 : ${extra}\n\n` : ''}위 회의 내용에 대해 피클의 의견과 확인 사항(일정·연락 등)을 정리해 줘.`;
+    S.pickleBusy = true; S.error = ''; S.note = '피클 노션 우체통에 요청을 보내는 중이에요…'; tell();
+    try {
+      const sent = await sendPickleRaw({
+        title: `[회의] ${fresh.topic.slice(0, 60)}`,
+        request: reqBody,
+        target: '피클',
+        refKey: `meet:${m.id}:r${r}`
+      });
+      const now = store.get('meetings', m.id);
+      if (now) {
+        store.edit('meetings', m.id, {
+          pickleJob: {
+            pageId: sent.pageId,
+            url: sent.url || '',
+            round: r,
+            status: sent.status || '대기',
+            requestedAt: sent.requestedAt || new Date().toISOString()
+          }
+        });
+      }
+      S.note = '피클 노션 우체통에 요청을 보냈어요. 최대 5분 안에 결과가 자동으로 반영돼요.';
+      return true;
+    } catch (e) {
+      S.error = e?.told || '피클 노션 우체통에 요청을 보내지 못했어요.';
+      S.note = '';
+      return false;
+    } finally {
+      S.pickleBusy = false;
+      tell();
+    }
+  }
+  const hasPendingPickle = () =>
+    (store.can('meetings') && all().some(isPicklePending)) ||
+    !!window.team?.hasPendingPickle?.();
+
+  async function markPickleApplied(pageId) {
+    if (!pageId) return false;
+    try {
+      const res = await fetch('/api/pickle-notion', {
+        method: 'PATCH',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pageId, applied: true })
+      });
+      const data = await res.json().catch(() => null);
+      return !!(res.ok && data?.ok);
+    } catch {
+      return false;
+    }
+  }
+  function applyPickleMeetingRow(item, ref) {
+    if (!store.can('meetings')) return false;
+    let m = ref?.kind == 'meet' ? store.get('meetings', ref.id) : null;
+    let id = ref?.kind == 'meet' && m ? ref.id : '';
+    if (!m && item.pageId) {
+      const hit = all().find(x => x.pickleJob?.pageId == item.pageId);
+      if (hit) { m = hit; id = hit.id; }
+    }
+    if (!m && item.title) {
+      const cleanTitle = item.title.replace(/^\[회의\]\s*/, '').trim();
+      const hit = cleanTitle && all().find(x => isPicklePending(x) && x.topic.startsWith(cleanTitle));
+      if (hit) { m = hit; id = hit.id; }
+    }
+    if (!m || !id) return false;
+    const r = ref?.round || m.pickleJob?.round || rounds(m);
+    if (item.status == '대기' || item.status == '처리중') {
+      if (m.pickleJob && m.pickleJob.status != item.status) {
+        store.edit('meetings', id, { pickleJob: { ...m.pickleJob, status: item.status } });
+      }
+      return 'pending';
+    }
+    if (item.status == '완료') {
+      const text = item.result || '(피클이 빈 결과를 남겼어요.)';
+      putTurn(id, { who: 'pickle', round: r, text }, true);
+      store.edit('meetings', id, {
+        pickleJob: {
+          ...(m.pickleJob || {}),
+          pageId: item.pageId,
+          url: item.url || m.pickleJob?.url || '',
+          round: r,
+          status: '완료',
+          completedAt: item.completedAt || new Date().toISOString()
+        }
+      });
+      return true;
+    }
+    if (item.status == '실패') {
+      const errText = item.result || '피클이 요청을 처리하지 못했어요.';
+      putTurn(id, { who: 'pickle', round: r, error: true, text: errText }, false);
+      store.edit('meetings', id, {
+        pickleJob: {
+          ...(m.pickleJob || {}),
+          pageId: item.pageId,
+          url: item.url || m.pickleJob?.url || '',
+          round: r,
+          status: '실패',
+          error: errText,
+          completedAt: item.completedAt || new Date().toISOString()
+        }
+      });
+      return true;
+    }
+    return false;
+  }
+  async function pollPickle(manual = false) {
+    if (S.picklePolling || S.pickleApi != 'on' || store.S.mode != 'api' || !store.S.user) return 0;
+    if (!manual && pickleInitPolled && !hasPendingPickle()) return 0;
+    const nowMs = Date.now();
+    if (!manual && nowMs - pickleLastPoll < PICKLE_FOCUS_DEBOUNCE) return 0;
+    pickleLastPoll = nowMs;
+    S.picklePolling = true;
+    if (manual) { S.error = ''; tell(); }
+    let appliedCount = 0;
+    try {
+      const res = await fetch('/api/pickle-notion?action=poll&target=%ED%94%BC%ED%81%B4&includePending=1', {
+        credentials: 'same-origin',
+        cache: 'no-store'
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) {
+        if (manual) S.error = data?.error || '피클 결과를 확인하지 못했어요.';
+        return 0;
+      }
+      pickleInitPolled = true;
+      const items = Array.isArray(data.items) ? data.items : [];
+      for (const item of items) {
+        if (!item?.pageId || item.applied) continue;
+        const ref = parsePickleRef(item.sourceUrl);
+        let outcome = false;
+        if (ref?.kind == 'team') {
+          outcome = window.team?.applyPickleMailbox?.(item, ref) ?? false;
+        } else if (ref?.kind == 'meet') {
+          outcome = applyPickleMeetingRow(item, ref);
+        } else {
+          outcome = applyPickleMeetingRow(item, null) || (window.team?.applyPickleMailbox?.(item, null) ?? false);
+        }
+        if (outcome === true && (item.status == '완료' || item.status == '실패')) {
+          await markPickleApplied(item.pageId);
+          appliedCount++;
+        }
+      }
+      if (appliedCount > 0) {
+        S.note = `피클 결과 ${appliedCount}건을 오피스에 반영했어요.`;
+        ears.forEach(f => f('pickle_done', { count: appliedCount }));
+      } else if (manual) {
+        S.note = '아직 완료된 피클 결과가 없어요. 최대 5분 정도 걸릴 수 있어요.';
+      }
+      return appliedCount;
+    } catch {
+      if (manual) S.error = '피클 결과 확인 중 연결 오류가 발생했어요.';
+      return 0;
+    } finally {
+      S.picklePolling = false;
+      tell();
+    }
+  }
+  function startPicklePolling() {
+    if (pickleTimer) return;
+    pickleTimer = setInterval(() => {
+      if (!document.hidden && S.pickleApi == 'on') pollPickle(false);
+    }, PICKLE_POLL_MS);
+    if (!pickleListenersBound) {
+      pickleListenersBound = true;
+      const onWake = () => { if (!document.hidden && S.pickleApi == 'on') pollPickle(false); };
+      window.addEventListener('focus', onWake);
+      document.addEventListener('visibilitychange', onWake);
+    }
+  }
+  function stopPicklePolling() {
+    if (pickleTimer) { clearInterval(pickleTimer); pickleTimer = null; }
+    pickleInitPolled = false;
+  }
+
   let aiSynced = false, aiChecking = false;
   async function refreshAi(force = false) {
     if (window.claude?.use) return;
     if (store.S.mode != 'api' || !store.S.user) {
       aiSynced = false;
-      const had = apiAi.claude || apiAi.gemini || apiAi.gpt || S.claude == 'wait' || S.gemini == 'wait' || S.gpt == 'wait';
+      stopPicklePolling();
+      const had = apiAi.claude || apiAi.gemini || apiAi.gpt || S.claude == 'wait' || S.gemini == 'wait' || S.gpt == 'wait' || S.pickleApi != 'no';
       apiAi.claude = apiAi.gemini = apiAi.gpt = false;
-      S.claude = 'no'; S.gemini = 'no'; S.gpt = 'no'; S.relay = 'no'; S.models = {};
+      S.claude = 'no'; S.gemini = 'no'; S.gpt = 'no'; S.relay = 'no'; S.pickleApi = 'no'; S.models = {};
       if (had) tell();
       return;
     }
     if (aiChecking || (aiSynced && !force)) return;
     aiChecking = true;
     try {
-      const res = await fetch('/api/ai', { credentials: 'same-origin', cache: 'no-store' });
+      const [res, pRes] = await Promise.all([
+        fetch('/api/ai', { credentials: 'same-origin', cache: 'no-store' }),
+        fetch('/api/pickle-notion', { credentials: 'same-origin', cache: 'no-store' }).catch(() => null)
+      ]);
       const data = res.ok ? await res.json().catch(() => null) : null;
+      const pData = pRes && pRes.ok ? await pRes.json().catch(() => null) : null;
       if (data?.ok && data.providers) {
         apiAi.claude = !!data.providers.claude?.configured;
         apiAi.gemini = !!data.providers.gemini?.configured;
@@ -472,9 +712,17 @@ window.meeting = (() => {
         apiAi.claude = apiAi.gemini = apiAi.gpt = false;
         S.claude = 'no'; S.gemini = 'no'; S.gpt = 'no'; S.models = {};
       }
+      S.pickleApi = pData?.ok && pData.configured ? 'on' : 'no';
+      if (S.pickleApi == 'on') {
+        startPicklePolling();
+        setTimeout(() => pollPickle(false), 400);
+      } else {
+        stopPicklePolling();
+      }
     } catch {
       apiAi.claude = apiAi.gemini = apiAi.gpt = false;
-      S.claude = 'no'; S.gemini = 'no'; S.gpt = 'no';
+      S.claude = 'no'; S.gemini = 'no'; S.gpt = 'no'; S.pickleApi = 'no';
+      stopPicklePolling();
     } finally {
       aiChecking = false;
       tell();
@@ -489,13 +737,14 @@ window.meeting = (() => {
     if (!window.claude?.use) {
       S.notion = 'no'; S.relay = 'no';
       if (store.S.mode == 'api' && store.S.user) await refreshAi();
-      else { S.claude = 'no'; S.gemini = 'no'; S.gpt = 'no'; tell(); }
+      else { S.claude = 'no'; S.gemini = 'no'; S.gpt = 'no'; S.pickleApi = 'no'; tell(); }
       return;
     }
+    S.pickleApi = 'no';
     try { sample = await window.claude?.use?.('sample') ?? null; } catch { /* stays off */ } S.claude = sample ? 'on' : 'no'; tell();
     try { mcp = await window.claude?.use?.('mcp') ?? null; link = mcp; const l = mcp && await mcp.listTools().catch(() => null); if (l?.servers.some(s => s.server == RELAY)) relay = mcp; if (l?.servers.some(s => s.server == LAW && !s.error)) law = mcp; if (l && !l.servers.some(s => s.server == 'Notion')) mcp = null; } catch { mcp = null; }
     S.relay = relay ? 'on' : 'no'; S.gemini = relay ? 'on' : 'no'; S.gpt = relay ? store.can('meetings') && all().some(m => m.turns.some(t => t.who == 'gpt')) ? 'on' : 'maybe' : 'no'; S.notion = mcp ? 'on' : 'no'; follow(); tell(); catchUp();
   })();
   const leave = id => { if (S.run?.id == id) S.run.stop(); else if (S.busy?.id == id) S.busy.stop(); S.error = S.note = ''; }; // 찌닝 deletes this meeting : nobody goes on talking about it
-  return { S, host, available, hasTools, refreshAi, seeImage, leave, revise, words: mine, drop, back, alone: m => !!m.page || !old(m), URL, PAGE, urlOf, nameOf, NAME, HINT, solo, think, canSearch, canSee, checkLaw, articled, law: askLaw, put, follow, on: f => ears.push(f), all, latest, rounds, turn, mark, waiting, missing, start, more, askOne, retryOne, sum, plan, ROUNDS, record, look, show, openDoor, doorOf, outside, isWriting: () => writing, test: { safe, section, compose } };
+  return { S, host, available, hasTools, refreshAi, seeImage, sendPickle, sendPickleRaw, pollPickle, isPicklePending, leave, revise, words: mine, drop, back, alone: m => !!m.page || !old(m), URL, PAGE, urlOf, nameOf, NAME, HINT, solo, think, canSearch, canSee, checkLaw, articled, law: askLaw, put, follow, on: f => ears.push(f), all, latest, rounds, turn, mark, waiting, missing, start, more, askOne, retryOne, sum, plan, ROUNDS, record, look, show, openDoor, doorOf, outside, isWriting: () => writing, test: { safe, section, compose, parsePickleRef } };
 })();

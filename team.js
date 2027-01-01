@@ -331,7 +331,8 @@ ${form == '업무보고' ? '- 위에 적힌 절 순서 대신, 절은 "추진 �
       const on = cur[k]?.on ?? (k == 'pickle' ? (j?.pickle ?? true) : (j?.muse ?? true));
       const brief = typeof cur[k]?.brief == 'string' && cur[k].brief.trim() ? cur[k].brief : (on ? auto[k] : '');
       const result = typeof cur[k]?.result == 'string' ? cur[k].result : (k == 'pickle' && j?.dates ? j.dates : '');
-      return { on: !!on, brief, result };
+      const job = cur[k]?.job && typeof cur[k].job == 'object' ? cur[k].job : null;
+      return { on: !!on, brief, result, ...(job ? { job } : {}) };
     };
     return { pickle: make('pickle'), muse: make('muse') };
   }
@@ -341,6 +342,87 @@ ${form == '업무보고' ? '- 위에 적힌 절 순서 대신, 절은 "추진 �
     const next = { ...cur, [who]: { ...cur[who], ...patch } };
     if (patch.on === true && !next[who].brief.trim()) next[who].brief = buildBatonBriefs(j)[who];
     return store.edit('team', id, { baton: next });
+  }
+  const hasPendingPickle = () =>
+    store.can('team') && all().some(j => ['대기', '처리중'].includes(j.baton?.pickle?.job?.status));
+
+  async function sendPickle(id, briefText, ok) {
+    const j = store.get('team', id);
+    if (!j || !store.can('team') || M.S.pickleApi != 'on') return { ok: false, error: '피클 노션 우체통이 아직 연결되지 않았어요.' };
+    const text = String(briefText || '').trim();
+    if (!text) return { ok: false, error: '피클에게 보낼 지시서가 비어 있어요.' };
+    if (ok === false || window.shield?.stop?.(text, ok)) {
+      return { ok: false, error: window.shield?.noGo?.(text) || '민감한 정보가 포함되어 보내지 않았어요.' };
+    }
+    try {
+      const sent = await M.sendPickleRaw({
+        title: `[함께 만들기] ${j.text.slice(0, 60)}`,
+        request: text,
+        target: '피클',
+        refKey: `team:${id}`
+      });
+      const job = {
+        pageId: sent.pageId,
+        url: sent.url || '',
+        status: sent.status || '대기',
+        requestedAt: sent.requestedAt || new Date().toISOString()
+      };
+      setBaton(id, 'pickle', { on: true, brief: text, job });
+      tell();
+      return { ok: true, job };
+    } catch (e) {
+      return { ok: false, error: e?.told || '피클 노션 우체통에 요청을 보내지 못했어요.' };
+    }
+  }
+  function applyPickleMailbox(item, ref) {
+    if (!store.can('team')) return false;
+    let j = ref?.kind == 'team' ? store.get('team', ref.id) : null;
+    let id = ref?.kind == 'team' && j ? ref.id : '';
+    if (!j && item.pageId) {
+      const hit = all().find(x => x.baton?.pickle?.job?.pageId == item.pageId);
+      if (hit) { j = hit; id = hit.id; }
+    }
+    if (!j || !id) return false;
+    const cur = batonOf(j), prevJob = cur.pickle.job || {};
+    if (item.status == '대기' || item.status == '처리중') {
+      if (prevJob.status != item.status) {
+        setBaton(id, 'pickle', { job: { ...prevJob, pageId: item.pageId, status: item.status } });
+        tell();
+      }
+      return 'pending';
+    }
+    if (item.status == '완료') {
+      const resText = item.result || '(피클이 빈 결과를 남겼어요.)';
+      setBaton(id, 'pickle', {
+        on: true,
+        result: resText,
+        job: {
+          ...prevJob,
+          pageId: item.pageId,
+          url: item.url || prevJob.url || '',
+          status: '완료',
+          completedAt: item.completedAt || new Date().toISOString()
+        }
+      });
+      tell();
+      return true;
+    }
+    if (item.status == '실패') {
+      const errText = item.result || '피클이 요청을 처리하지 못했어요.';
+      setBaton(id, 'pickle', {
+        job: {
+          ...prevJob,
+          pageId: item.pageId,
+          url: item.url || prevJob.url || '',
+          status: '실패',
+          error: errText,
+          completedAt: item.completedAt || new Date().toISOString()
+        }
+      });
+      tell();
+      return true;
+    }
+    return false;
   }
   function applyBaton(id, results = {}, ok) {
     const j = store.get('team', id); if (!j || run.has(id) || !can()) return false;
@@ -418,5 +500,5 @@ ${form == '업무보고' ? '- 위에 적힌 절 순서 대신, 절은 "추진 �
   const bubble = () => { const w = [...run.values()].at(-1); if (!w) return null; const j = store.get('team', w.id), i = [...w.on][0]; return [w.step == 'review' ? w.who : w.step == 'parts' && i != null && j ? j.roles[i].who : (w.lead || 'claude'), w.step == 'review' ? '검토 중…' : w.step == 'law' ? '법령 도구 확인 중…' : w.step == 'parts' ? '맡은 부분 쓰는 중…' : '합치는 중…']; };
   store.on(name => { if (name == 'team') { M.show(); M.follow(); } });
   addEventListener('beforeunload', e => { if (run.size) e.preventDefault(); });
-  return { DEFAULT_REGION, WHO, ROLES, BATON_META, roles, setRoles: r => store.set('home', 'team', r), lead, run, errors, on: f => ears.push(f), all, last, lost, state, kind, formOf, give, again, batonOf, buildBatonBriefs, setBaton, applyBaton, can, full, lawUrl, lawSearchUrl, lawLinks, count, bubble, note, waiting, hear, tag, approve: (id, yes) => store.edit('team', id, { ok: yes ? Date.now() : 0 }), test: { solo, HOW, md, lawTools, inferCategory, extractCitedLaws, buildBatonBriefs } };
+  return { DEFAULT_REGION, WHO, ROLES, BATON_META, roles, setRoles: r => store.set('home', 'team', r), lead, run, errors, on: f => ears.push(f), all, last, lost, state, kind, formOf, give, again, batonOf, buildBatonBriefs, setBaton, applyBaton, sendPickle, applyPickleMailbox, hasPendingPickle, can, full, lawUrl, lawSearchUrl, lawLinks, count, bubble, note, waiting, hear, tag, approve: (id, yes) => store.edit('team', id, { ok: yes ? Date.now() : 0 }), test: { solo, HOW, md, lawTools, inferCategory, extractCitedLaws, buildBatonBriefs } };
 })();
