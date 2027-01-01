@@ -64,6 +64,7 @@ function formatKstNow() {
 function toFriendlyKorean(subject) {
   const s = String(subject || '').trim();
   const rules = [
+    [/auto-send|자동 전송|피클.*토글|pickle.*toggle/i, 'AI 회의에서 [회의 시작]을 누르면 참석 중인 피클에게도 노션 요청함으로 자동 전송되고, 피클 아바타를 눌러 참석·자리 비움을 바로 전환할 수 있어요.'],
     [/short.*title|핵심.*제목|요약.*제목|concise.*title/i, '노션 하위 페이지로 회의록을 저장할 때 긴 질문 대신 짧은 핵심 제목("01] 날짜 핵심요약제목")으로 자동 요약해 저장하고, 질문 원문은 본문에 그대로 남겨 줘요.'],
     [/notion-minutes|subpage|하위 페이지/i, 'AI 회의와 회의록 화면에서 [노션에 하위 페이지로 저장]을 누르면 "01] 날짜 주제명" 규칙으로 새 하위 페이지가 자동 번호와 함께 저장돼요.'],
     [/pickle.*notion|mailbox|노션.*우체통|피클.*비동기/i, 'AI 회의와 함께 만들기에서 피클에게 노션 5분 대기 연동으로 바로 요청을 보내고, 완료된 답변을 자동으로 받아 볼 수 있어요.'],

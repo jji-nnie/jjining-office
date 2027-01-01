@@ -115,25 +115,80 @@ async function notionFetch(path, { method = 'GET', apiKey, version = NOTION_VERS
   }
 }
 
+const MAX_MAILBOX_TITLE_LEN = 26;
+
+function formatKstIso(ts = Date.now()) {
+  const d = new Date(ts);
+  const valid = Number.isNaN(d.getTime()) ? new Date() : d;
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Seoul',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false
+  }).formatToParts(valid);
+  const get = t => parts.find(p => p.type === t)?.value || '00';
+  const hh = get('hour') === '24' ? '00' : get('hour');
+  return `${get('year')}-${get('month')}-${get('day')}T${hh}:${get('minute')}:${get('second')}+09:00`;
+}
+
+function trimTitleToWordBoundary(text, maxLen = MAX_MAILBOX_TITLE_LEN) {
+  const s = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!s) return '';
+  if (s.length <= maxLen) return s;
+  const cut = s.slice(0, maxLen);
+  const sp = cut.lastIndexOf(' ');
+  let picked = sp >= 10 ? cut.slice(0, sp).trim() : cut.trim();
+  picked = picked
+    .replace(/\s+(?:및|또는|그리고|하지만|그러나|어떻게|무엇을|대해|대해서|대한|위한|관한|관련)$/u, '')
+    .replace(/[,:;·\-/|(\[{]+$/u, '')
+    .trim();
+  return picked || cut.trim();
+}
+
+function sanitizeMailboxTitle(raw, fallbackText = '', maxLen = MAX_MAILBOX_TITLE_LEN) {
+  const pick = text => {
+    let s = String(text || '').replace(/\r\n?/g, '\n').trim();
+    if (!s) return '';
+    s = s.split('\n').map(l => l.trim()).find(Boolean) || '';
+    for (let i = 0; i < 3; i++) {
+      const prev = s;
+      s = s
+        .replace(/^[#>*\-\s•∙]+/u, '')
+        .replace(/\*\*/g, '')
+        .replace(/^["'“”‘’`「」『』]+|["'“”‘’`「」『』]+$/gu, '')
+        .replace(/^(?:핵심\s*요약\s*제목|요약\s*제목|핵심\s*제목|제목|요약)\s*[:：]\s*/u, '')
+        .trim();
+      if (s === prev) break;
+    }
+    s = s.replace(/\s+/g, ' ').replace(/[.?!~…]+$/u, '').trim();
+    return trimTitleToWordBoundary(s, maxLen);
+  };
+  return pick(raw) || pick(fallbackText) || '찌닝 오피스 요청';
+}
+
 function mapNotionError(status, data, raw = '') {
   const code = String(data?.code || '');
   const msg = String(data?.message || raw.slice(0, 200));
   if (status === 401 || code === 'unauthorized') {
-    return { status: 502, code: 'invalid_key', error: '노션 API 키가 올바르지 않아요. Vercel 환경변수(NOTION_API_KEY)를 확인해 주세요.' };
+    return { status: 502, httpStatus: status, code: 'invalid_key', error: '노션 API 키가 올바르지 않아요. Vercel 환경변수(NOTION_API_KEY)를 확인해 주세요.' };
   }
   if (status === 403 || code === 'restricted_resource') {
-    return { status: 502, code: 'restricted', error: '노션 DB에 통합(Integration) 연결 권한이 없어요. 노션 DB 우측 상단 메뉴에서 연결을 추가해 주세요.' };
+    return { status: 502, httpStatus: status, code: 'restricted', error: '노션 DB에 통합(Integration) 연결 권한이 없어요. 노션 DB 우측 상단 메뉴에서 연결을 추가해 주세요.' };
   }
   if (status === 404 || code === 'object_not_found') {
-    return { status: 502, code: 'not_found', error: '노션 우체통 DB를 찾지 못했어요. NOTION_PICKLE_DB_ID와 DB 연결 상태를 확인해 주세요.' };
+    return { status: 502, httpStatus: status, code: 'not_found', error: '노션 요청함 DB를 찾지 못했어요. DB ID 불일치 또는 통합 연결 상태를 확인해 주세요.' };
   }
   if (status === 429 || code === 'rate_limited') {
-    return { status: 429, code: 'rate_limited', error: '노션 요청이 잠시 많아요. 잠시 뒤에 다시 시도해 주세요.' };
+    return { status: 429, httpStatus: status, code: 'rate_limited', error: '노션 요청이 잠시 많아요. 잠시 뒤에 다시 시도해 주세요.' };
   }
   if (status === 400 || code === 'validation_error') {
-    return { status: 400, code: 'validation_error', error: `노션 DB 속성 형식이 맞지 않아요. (${msg.slice(0, 100)})` };
+    return { status: 400, httpStatus: status, code: 'validation_error', error: `노션 DB 속성 형식이 맞지 않아요. (${msg.slice(0, 100)})` };
   }
-  return { status: 502, code: 'upstream_error', error: `노션 우체통 연결 중 오류가 발생했어요. (${status})` };
+  return { status: 502, httpStatus: status, code: 'upstream_error', error: `노션 요청함 연결 중 오류가 발생했어요. (HTTP ${status})` };
 }
 
 async function resolveDataSourceId(cfg) {
@@ -315,8 +370,8 @@ module.exports = async (req, res) => {
   }
 
   if (method === 'POST') {
-    const title = String(body?.title || '').trim().slice(0, 200) || '찌닝 오피스 요청';
     const requestText = String(body?.request || '').trim();
+    const title = sanitizeMailboxTitle(body?.title || '', requestText, MAX_MAILBOX_TITLE_LEN);
     const targetRaw = String(body?.target || '피클').trim();
     const target = ALLOWED_TARGETS.has(targetRaw) ? targetRaw : '피클';
     const sourceUrl = sanitizeUrl(body?.sourceUrl);
@@ -325,7 +380,7 @@ module.exports = async (req, res) => {
       return sendJson(res, 400, { ok: false, code: 'empty_request', error: '피클에게 보낼 요청 내용을 적어 주세요.' });
     }
 
-    const requestedAt = new Date().toISOString();
+    const requestedAt = formatKstIso();
     const properties = {
       [PROP.TITLE]: { title: chunkRichText(title, 200, 1) },
       [PROP.STATUS]: { select: { name: '대기' } },
@@ -342,21 +397,22 @@ module.exports = async (req, res) => {
       const cRes = await createMailboxRow(cfg, properties);
       if (!cRes.ok) {
         const mapped = mapNotionError(cRes.status, cRes.data, cRes.raw);
-        return sendJson(res, mapped.status, { ok: false, code: mapped.code, error: mapped.error });
+        return sendJson(res, mapped.status, { ok: false, code: mapped.code, httpStatus: mapped.httpStatus, error: mapped.error });
       }
       return sendJson(res, 200, {
         ok: true,
         pageId: cRes.data?.id || '',
         url: cRes.data?.url || '',
+        title,
         status: '대기',
         target,
         requestedAt
       });
     } catch (e) {
       if (e?.name === 'AbortError') {
-        return sendJson(res, 504, { ok: false, code: 'timeout', error: '노션 우체통 등록 시간이 초과되었어요. 잠시 뒤에 다시 시도해 주세요.' });
+        return sendJson(res, 504, { ok: false, code: 'timeout', httpStatus: 504, error: '노션 요청함 등록 시간이 초과되었어요. 잠시 뒤에 다시 시도해 주세요.' });
       }
-      return sendJson(res, 502, { ok: false, code: 'network_error', error: '노션 우체통에 요청을 보내지 못했어요.' });
+      return sendJson(res, 502, { ok: false, code: 'network_error', httpStatus: 502, error: '노션 요청함에 요청을 보내지 못했어요.' });
     }
   }
 

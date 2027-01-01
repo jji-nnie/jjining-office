@@ -787,15 +787,37 @@
     const out = m.turns.map((t, idx) => {
       const extras = [];
       if (t.who == 'me' && t.text) extras.push(btn('내 말 고치기', () => pen.open(m, 'm' + t.round)));
-      if (canRetry && avail.has(t.who) && (t.error || lastIdx[t.who] == idx)) {
+      const retryable = (avail.has(t.who) && (t.error || lastIdx[t.who] == idx)) || (t.who == 'pickle' && t.error && M.S.pickleApi == 'on');
+      if (canRetry && retryable) {
         const rb = btn('다시 묻기', () => opts.onRetry(t.who, t.round), 'btn mini');
-        rb.disabled = !!opts.busy || !store.can('meetings');
+        rb.disabled = (t.who == 'pickle' ? !!M.S.pickleBusy : !!opts.busy) || !store.can('meetings');
         extras.push(rb);
       }
-      const li = row(t.who, t.text, t.error ? '응답 실패' : t.who == 'pickle' ? '노션에 쓴 진짜 의견' : '', ...extras);
+      const li = row(t.who, t.text, t.error ? (t.who == 'pickle' ? '노션 전송/처리 실패' : '응답 실패') : t.who == 'pickle' ? '노션 요청함 답변' : '', ...extras);
       if (t.error) li.classList.add('err');
       return li;
-    }); if (M.waiting(m)) out.push(row('pickle', '아직 피클이 노션에 답을 쓰지 않았어요. 피클이 쓰면 저절로 여기에 떠요. 급하면 전달 카드의 문장을 피클에게 보내 주세요.', '', Object.assign(btn(M.S.looking ? '보는 중…' : '노션 다시 읽기', M.look), { disabled: M.S.looking || M.S.notion != 'on' })));
+    });
+    if (M.S.pickleApi == 'on' && M.isPicklePending(m)) {
+      const pj = m.pickleJob || {};
+      const isSending = pj.status == '전송중';
+      const badgeText = isSending ? '노션 요청함 전송 중…' : '노션 요청함 전송됨 · 피클 처리 대기 (최대 5분)';
+      const subText = isSending
+        ? '보안 마스킹 후 노션 요청함 DB에 등록하고 있어요.'
+        : pj.status == '처리중'
+          ? '피클이 노션에서 답변을 작성 중이에요. 완료되면 자동으로 이 말풍선에 반영돼요.'
+          : '완료되면 15초 내 또는 화면 복귀 시 자동으로 이 말풍선에 반영돼요.';
+      const checkBtn = btn(M.S.picklePolling ? '확인 중…' : '결과 확인', () => M.pollPickle(true), 'btn mini');
+      checkBtn.disabled = !!M.S.picklePolling || isSending;
+      const bubble = el('div', { className: 'pickle-bubble' },
+        el('span', { className: 'pickle-badge', textContent: badgeText }),
+        el('small', { textContent: subText }),
+        el('div', { className: 'pickle-actions' }, checkBtn, ...(pj.url ? [link(pj.url, '노션 보기')] : []))
+      );
+      const li = row('pickle', null, '노션 5분 대기 연동', bubble);
+      li.classList.add('pickle-wait');
+      out.push(li);
+    }
+    if (M.waiting(m)) out.push(row('pickle', '아직 피클이 노션에 답을 쓰지 않았어요. 피클이 쓰면 저절로 여기에 떠요. 급하면 전달 카드의 문장을 피클에게 보내 주세요.', '', Object.assign(btn(M.S.looking ? '보는 중…' : '노션 다시 읽기', M.look), { disabled: M.S.looking || M.S.notion != 'on' })));
     if (M.outside(m)) out.push(row('bird', '전달 카드의 문장을 버드에게 보내 주세요. 버드가 의견을 적으면 여기에 저절로 나타나요.', '')); ul.replaceChildren(...out);
   }
   const summary = m => { const k = Object.keys(m.sums ?? {}).sort((a, b) => a.slice(1) - b.slice(1)).at(-1); return k ? [el('h3', { textContent: '회의 정리' }), el('p', { className: 'sumup', textContent: m.sums[k] })] : []; };
@@ -1347,11 +1369,25 @@
           const who = el('div', { className: 'chips' }, ...guests.map(w => { const off = M.S.plan.off.includes(w), c = btn(M.NAME[w] + (off ? ' 쉬기' : ' 참여'), () => M.plan({ off: off ? M.S.plan.off.filter(x => x != w) : [...M.S.plan.off, w] }), 'chip'); c.ariaPressed = String(!off); return c; }));
           for (const c of [...turns.children, ...who.children]) c.disabled = !!run; plan.replaceChildren(small('비서들이 몇 바퀴 주고받을까요?'), turns, ...(who.children.length ? [who] : []));
         }
-        go.disabled = !on || !!b; end.disabled = !on || !!b; i.disabled = me.disabled = !store.can('meetings');
-        const pickleStatus = M.S.notion == 'on' ? '노션으로 참석' : M.S.pickleApi == 'on' ? '노션 5분 대기 연동' : (M.S.notion == 'wait' || M.S.pickleApi == 'wait') ? '오는 중' : '연결 전';
-        const pickleOn = M.S.notion == 'on' || M.S.pickleApi == 'on';
-        seats.replaceChildren(...[['claude', '클로드', { wait: '오는 중', on: '참석', no: '연결 전' }[M.S.claude], M.S.claude == 'on'], ['gemini', '제미나이', { wait: '오는 중', on: '참석', no: '연결 전' }[M.S.gemini], M.S.gemini == 'on'], ['gpt', '챗GPT', { wait: '오는 중', on: '참석', maybe: '초대 중', no: '연결 전' }[M.S.gpt], M.S.gpt == 'on'], ['pickle', '피클', pickleStatus, pickleOn], ['bird', '버드', { wait: '오는 중', on: '부르면 참석', no: '자리 비움' }[M.S.relay], M.S.relay == 'on']].map(([k, n, s, yes]) => el('li', { className: yes ? 'on' : '' }, el('a', { href: window.facts.HOMES[k], target: '_blank', rel: 'noopener', title: n + ' 열기' }, el('img', { src: `./${k}.png`, alt: '' }), el('b', { textContent: n }), el('span', { textContent: s })))));
-        info.textContent = waitText('meetings') || M.S.error || (run ? `${run.of}바퀴 중 ${run.at}바퀴째 이야기하는 중이에요. 끝날 때까지 이 화면을 열어 두세요.` : '') || M.S.note || (msg ? '' : !lead ? '연결된 AI 비서가 아직 없어요.' : m ? '' : M.S.notion == 'on' ? '주제를 적고 회의 시작을 누르면 비서들이 차례로 이야기하고, 노션 회의록에도 적어 둬요.' : M.S.pickleApi == 'on' ? '주제를 적고 회의 시작을 누르면 연결된 비서들이 차례로 이야기해요. 피클은 노션 5분 대기 연동으로 요청할 수 있어요.' : '주제를 적고 회의 시작을 누르면 연결된 비서들이 차례로 이야기해요.');
+        go.disabled = !((on || M.isPickleActive()) && store.can('meetings')) || !!b; end.disabled = !on || !!b; i.disabled = me.disabled = !store.can('meetings');
+        const pickleCanToggle = M.S.pickleApi == 'on' && M.S.notion != 'on';
+        const pickleActive = M.isPickleActive();
+        const pickleStatus = M.S.notion == 'on' ? '노션으로 참석' : pickleCanToggle ? (pickleActive ? '노션 5분 대기 연동' : '자리 비움') : (M.S.notion == 'wait' || M.S.pickleApi == 'wait') ? '오는 중' : '연결 전';
+        const pickleOn = M.S.notion == 'on' || pickleActive;
+        seats.replaceChildren(...[['claude', '클로드', { wait: '오는 중', on: '참석', no: '연결 전' }[M.S.claude], M.S.claude == 'on'], ['gemini', '제미나이', { wait: '오는 중', on: '참석', no: '연결 전' }[M.S.gemini], M.S.gemini == 'on'], ['gpt', '챗GPT', { wait: '오는 중', on: '참석', maybe: '초대 중', no: '연결 전' }[M.S.gpt], M.S.gpt == 'on'], ['pickle', '피클', pickleStatus, pickleOn], ['bird', '버드', { wait: '오는 중', on: '부르면 참석', no: '자리 비움' }[M.S.relay], M.S.relay == 'on']].map(([k, n, s, yes]) => {
+          if (k == 'pickle' && pickleCanToggle) {
+            const bSeat = el('button', {
+              type: 'button',
+              className: 'seat-btn',
+              ariaPressed: String(yes),
+              title: yes ? '피클 참석(회의 시작 시 자동 전송) — 누르면 자리 비움으로 전환' : '피클 자리 비움(전송 안 함) — 누르면 참석(자동 전송)으로 전환',
+              onclick: () => M.togglePickle()
+            }, el('img', { src: `./${k}.png`, alt: '' }), el('b', { textContent: n }), el('span', { textContent: s }));
+            return el('li', { className: yes ? 'on' : '' }, bSeat);
+          }
+          return el('li', { className: yes ? 'on' : '' }, el('a', { href: window.facts.HOMES[k], target: '_blank', rel: 'noopener', title: n + ' 열기' }, el('img', { src: `./${k}.png`, alt: '' }), el('b', { textContent: n }), el('span', { textContent: s })));
+        }));
+        info.textContent = waitText('meetings') || M.S.error || (run ? `${run.of}바퀴 중 ${run.at}바퀴째 이야기하는 중이에요. 끝날 때까지 이 화면을 열어 두세요.` : '') || M.S.note || (msg ? '' : !(lead || pickleActive) ? '연결된 AI 비서가 아직 없어요.' : m ? '' : M.S.notion == 'on' ? '주제를 적고 회의 시작을 누르면 비서들이 차례로 이야기하고, 노션 회의록에도 적어 둬요.' : pickleCanToggle ? (pickleActive ? '주제를 적고 회의 시작을 누르면 연결된 비서들이 이야기하고, 피클도 노션 요청함으로 자동 전송돼요. (피클 아바타를 눌러 참석/자리 비움 전환)' : '주제를 적고 회의 시작을 누르면 연결된 비서들이 차례로 이야기해요. 피클 아바타를 누르면 자동 전송을 켤 수 있어요.') : '주제를 적고 회의 시작을 누르면 연결된 비서들이 차례로 이야기해요.');
         for (const e of [title, del, ul, say2, tools]) e.hidden = !m; handCard(hand, handsOf(m)); del.check(m); pen.check(m); fixTopic.disabled = !store.can('meetings'); if (!m) { flow.replaceChildren(); missBar.hidden = true; pickleBar.hidden = true; askPick.hidden = true; savedCard.hidden = true; return; }
         const activeLead = lead || 'claude', r = M.rounds(m), target = getTarget();
         title.textContent = m.topic;
@@ -1367,22 +1403,9 @@
         } else {
           missBar.hidden = true;
         }
-        // 피클 노션 5분 대기 연동 상태 배지 + 결과 확인 버튼
-        if (M.S.pickleApi == 'on' && M.isPicklePending(m)) {
-          const pj = m.pickleJob || {};
-          pickleBar.hidden = false;
-          const checkBtn = btn(M.S.picklePolling ? '확인 중…' : '결과 확인', () => M.pollPickle(true), 'btn mini');
-          checkBtn.disabled = !!M.S.picklePolling;
-          pickleBar.replaceChildren(
-            el('span', { className: 'pickle-badge', textContent: '피클 처리 중(최대 5분)' }),
-            el('small', { textContent: pj.status == '처리중' ? '노션에서 피클이 답변 작성 중이에요.' : '노션 우체통에서 대기 중이에요.' }),
-            checkBtn,
-            ...(pj.url ? [link(pj.url, '노션 보기')] : [])
-          );
-        } else {
-          pickleBar.hidden = true;
-          pickleBar.replaceChildren();
-        }
+        // 피클 대기 배지는 피클 말풍선 자리(words)에 직접 표시하므로 별도 바는 숨김 유지
+        pickleBar.hidden = true;
+        pickleBar.replaceChildren();
         // 누구에게 물을지 고르는 버튼 줄 (전체 / 클로드 / 제미나이 / 챗GPT / 피클)
         const pickleOnApi = M.S.pickleApi == 'on';
         const pickOpts = [
@@ -2014,7 +2037,7 @@
     };
   }
   function header() {
-    const here = [M.S.claude == 'on' && '클로드', M.S.gemini == 'on' && '제미나이', M.S.gpt == 'on' && '챗GPT', (M.S.notion == 'on' || M.S.pickleApi == 'on') && '피클', M.S.relay == 'on' && '버드'].filter(Boolean);
+    const here = [M.S.claude == 'on' && '클로드', M.S.gemini == 'on' && '제미나이', M.S.gpt == 'on' && '챗GPT', (M.S.notion == 'on' || M.isPickleActive()) && '피클', M.S.relay == 'on' && '버드'].filter(Boolean);
     const s = store.S;
     const locked = s.mode == 'api' && s.status == 'auth';
     if (authGate) {
@@ -2073,7 +2096,7 @@
   for (const [k, [name, color, tabs, svg]] of Object.entries(ROOMS)) if (svg) { const b = el('button', { type: 'button', id: 'go-' + k, innerHTML: svg }); b.append(name); b.style.setProperty('--b', color); b.onclick = () => window.office?.visit(tabs[0]) ?? open(tabs[0]); $('nav').append(b); }
   // money that runs out is told by a small mark on the AI 회의 button, not by a sign in the picture
   const alarm = () => { const n = window.care.news(), b = $('go-meet'); if (!b) return; let e = b.querySelector('.badge'); if (!n) return e?.remove(); if (!e) b.append(e = el('span', { className: 'badge', textContent: '!' })); e.ariaLabel = e.title = n.text; }; alarm(); store.on(n => { if (['home', 'meetings', 'jobs', 'team', 'status'].includes(n)) alarm(); }); setInterval(alarm, 6e5);
-  let appMeta = { version: 'v2027-22', cacheName: 'jjining-office-v2027-22', updatedAtKst: '' }, appMetaLoaded = false;
+  let appMeta = { version: 'v2027-23', cacheName: 'jjining-office-v2027-23', updatedAtKst: '' }, appMetaLoaded = false;
   function applyAppVer() {
     const badge = $('app-ver');
     if (badge && appMeta.version) badge.textContent = appMeta.version;
